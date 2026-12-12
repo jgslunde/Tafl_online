@@ -55,11 +55,57 @@ body {
 }
 
 /* Cell size follows the board size: the board is always about 70vh wide */
-#board-table {
+#board-wrap {
     --n: 7;
     --cell: calc(70vh / var(--n));
+    position: relative;
+    flex-shrink: 0;
+}
+
+#board-table {
     border-collapse: collapse;
     border: none;
+}
+
+/* Chess-style file letters and rank numbers sitting outside the board without shrinking it */
+.board-coords {
+    position: absolute;
+    display: grid;
+    color: #6e6e6e;
+    font-size: max(10px, 1.4vh);
+    line-height: 1;
+    pointer-events: none;
+    user-select: none;
+    transition: opacity 0.15s;
+}
+
+#board-ranks {
+    top: 0;
+    right: 100%;
+    height: 100%;
+    grid-template-rows: repeat(var(--n), 1fr);
+    align-items: center;
+    justify-items: end;
+    padding-right: 0.7vh;
+}
+
+#board-files {
+    left: 0;
+    top: 100%;
+    width: 100%;
+    grid-template-columns: repeat(var(--n), 1fr);
+    align-items: start;
+    justify-items: center;
+    padding-top: 0.5vh;
+}
+
+/* Dim the hanging coordinates when a panel or game-over overlay covers the board */
+#board-and-players:has(.panel:not(.hidden)) .board-coords {
+    opacity: 0.1;
+}
+
+#board-and-players:has(#overlay:not(.hidden)) .board-coords {
+    opacity: 0.5;
 }
 
 #player-names {
@@ -764,15 +810,44 @@ body.dragging #board td {
         display: none;
     }
 
-    /* The board takes the full width unless the screen is too short; about 200px stay for the rest */
-    #board-table {
-        --cell: min(calc((100vw - 8px) / var(--n)), calc((100vh - 200px) / var(--n)));
+    /* The board takes nearly the full width (leaving a slim rail for the coordinates) unless the
+       screen is too short; about 214px stay for the rest */
+    #board-wrap {
+        --cell: min(calc((100vw - 22px) / var(--n)), calc((100vh - 214px) / var(--n)));
+        display: grid;
+        grid-template-columns: 16px auto;
+        grid-template-rows: auto 14px;
+        padding-right: 3px;
     }
 
     @supports (height: 100dvh) {
-        #board-table {
-            --cell: min(calc((100vw - 8px) / var(--n)), calc((100dvh - 200px) / var(--n)));
+        #board-wrap {
+            --cell: min(calc((100vw - 22px) / var(--n)), calc((100dvh - 214px) / var(--n)));
         }
+    }
+
+    #board-table {
+        grid-column: 2;
+        grid-row: 1;
+    }
+
+    .board-coords {
+        position: static;
+        font-size: 9.5px;
+    }
+
+    #board-ranks {
+        grid-column: 1;
+        grid-row: 1;
+        height: auto;
+        padding-right: 3px;
+    }
+
+    #board-files {
+        grid-column: 2;
+        grid-row: 2;
+        width: auto;
+        padding-top: 3px;
     }
 
     /* The board (with the players) centred in the free height, the buttons at the bottom of the screen */
@@ -789,7 +864,7 @@ body.dragging #board td {
         align-items: center;
         width: calc(100vw - 16px);
         height: auto;
-        margin: 8px 0 0;
+        margin: 6px 0 0;
         font-size: 14px;
         gap: 10px;
     }

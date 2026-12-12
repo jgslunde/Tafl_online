@@ -209,6 +209,10 @@ async function main() {
         await waitFor('app.started && app.rules.name === "brandubh_2"', 'the Brandubh 2 game');
         check(!(await menuOpen()) && await evaluate('app.cells.length') === 49,
             '"Start game" starts Brandubh 2 on a 7x7 board');
+        check(await evaluate('[...document.querySelectorAll("#board-ranks span")].map(s => s.textContent).join()') === '7,6,5,4,3,2,1' &&
+            await evaluate('[...document.querySelectorAll("#board-files span")].map(s => s.textContent).join()') === 'a,b,c,d,e,f,g' &&
+            await evaluate('(() => { const r = document.getElementById("board-table").getBoundingClientRect(); return Math.abs(r.width - 700) < 2 && Math.abs(r.height - 700) < 2; })()'),
+            'chess-style coordinates sit outside the 7x7 board without shrinking it');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'its corners and throne are marked');
         await waitFor('app.modelState === "ready" && app.analysis.stats && app.analysis.stats.visits >= 200', 'the Brandubh 2 model and its analysis', 60000);
         const score = await evaluate('document.getElementById("eval-value").textContent');
@@ -291,6 +295,9 @@ async function main() {
         await click('#ng-start');
         await waitFor('app.rules.name === "sami_tablut"', 'the Sami Tablut game');
         check(await evaluate('app.game.currentPlayer') === 1 && await evaluate('app.cells.length') === 81, 'in Sami Tablut the defenders move first');
+        check(await evaluate('[...document.querySelectorAll("#board-ranks span")].map(s => s.textContent).join()') === '9,8,7,6,5,4,3,2,1' &&
+            await evaluate('[...document.querySelectorAll("#board-files span")].map(s => s.textContent).join()') === 'a,b,c,d,e,f,g,h,i',
+            'the 9x9 board shows coordinates 9..1 and a..i');
         check(await count('#board td.corner') === 0 && await count('#board td.throne') === 1, 'an edge-escape game has no corner squares');
         await screenshot('sami_tablut.png');
 
@@ -300,18 +307,23 @@ async function main() {
         check(await evaluate('document.getElementById("ng-ruleset").value') === 'copenhagen' &&
             await evaluate('document.getElementById("ng-model").value') === await evaluate('app.defaults.copenhagen'),
             'an 11x11 game defaults to Copenhagen and its model');
-        check(await evaluate('document.getElementById("ng-defender-sims").value') === '400',
+        check(await evaluate('document.getElementById("ng-defender-sims").value') === '5' &&
+            await evaluate('document.getElementById("ng-defender-sims-value").textContent') === '300',
             'the menu shows the simulations of the 11x11 board');
         // The players are chosen in the menu too: a human attacker against the network
         await setSelect('ng-defender-type', 'mcts');
         check(!(await hidden('ng-defender-mcts')) && await hidden('ng-attacker-mcts'), 'the menu shows the strength of an AI player');
-        await setRange('ng-defender-sims', 100);
+        await setRange('ng-defender-sims', 4);  // 100
         await click('#ng-start');
         await waitFor('app.rules.name === "copenhagen" && app.modelState === "ready"', 'the Copenhagen model', 60000);
+        check(await evaluate('[...document.querySelectorAll("#board-ranks span")].map(s => s.textContent).join()') === '11,10,9,8,7,6,5,4,3,2,1' &&
+            await evaluate('[...document.querySelectorAll("#board-files span")].map(s => s.textContent).join()') === 'a,b,c,d,e,f,g,h,i,j,k',
+            'the 11x11 board shows coordinates 11..1 and a..k');
         check(await evaluate('app.players.defender.type') === 'mcts' && await evaluate('app.players.defender.simsBySize[11]') === 100 &&
-            await evaluate('app.players.defender.simsBySize[7]') === 800 &&
+            await evaluate('app.players.defender.simsBySize[7]') === 1000 &&
             await evaluate('document.getElementById("defender-type").value') === 'mcts' &&
-            await evaluate('document.getElementById("defender-mcts-difficulty").value') === '100',
+            await evaluate('document.getElementById("defender-mcts-difficulty").value') === '4' &&
+            await evaluate('document.getElementById("defender-mcts-value").textContent') === '100',
             'the game gets the players of the menu, and the menus below the board show them');
         check(await hidden('model-warning'), 'no rules warning when the model plays its own rules');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'Copenhagen has corners and a throne');
@@ -334,12 +346,12 @@ async function main() {
         check(await evaluate('app.game.moveCount') === 0, 'undo returns to the human attacker\'s turn');
         await setSelect('eval-mode-select', 'nn-mcts');
         await setSelect('policy-mode-select', 'off');
-        await setRange('attacker-mcts-difficulty', 60);
-        await setRange('defender-mcts-difficulty', 60);
+        await setRange('attacker-mcts-difficulty', 0);  // 1 simulation
+        await setRange('defender-mcts-difficulty', 3);  // 30 simulations
         await setSelect('attacker-type', 'mcts');
         await setSelect('defender-type', 'mcts');
         await waitFor('app.game.moveCount >= 6 || app.game.gameOver', '6 AI moves', 120000);
-        check(true, `AI against AI plays (${(await evaluate('app.msPerCall')).toFixed(2)} ms per network call)`);
+        check(true, `AI against AI plays with 1 and 30 simulations (${(await evaluate('app.msPerCall')).toFixed(2)} ms per network call)`);
         await click('#menu-btn');
         await idle();
         const pausedAt = await evaluate('app.game.moveCount');

@@ -37,9 +37,12 @@ const RULESET_INFO = {
     simple_tafl: { title: 'Simple Tafl', defenders: '50 % of 142' },
     fetlar: { title: 'Fetlar Hnefatafl', defenders: '59 % of 1,564' },
 };
-// Default simulations per board size, for the AI players and the analysis: those of the training
-// runs' evaluation games (about 0.25, 0.7 and 2 s per move on a fast desktop CPU)
-const DEFAULT_SIMS = { 7: 800, 9: 400, 11: 400 };
+// Logarithmic steps for the play and analysis simulation sliders (1 evaluates the root with the
+// network once, choosing moves from its priors without looking ahead)
+const SIM_STEPS = [1, 3, 10, 30, 100, 300, 1000, 3000];
+// Default simulations per board size, for the AI players and the analysis: nearest step to those
+// of the training runs' evaluation games (800, 400 and 400)
+const DEFAULT_SIMS = { 7: 1000, 9: 300, 11: 300 };
 // Endless analysis stops here: the search tree grows with every simulation
 const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
 const SLIDE_MS = 400;
@@ -47,7 +50,7 @@ const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
 
 const $ = (id) => document.getElementById(id);
-const boardTable = $('board-table');
+const boardWrap = $('board-wrap');
 const boardEl = $('board');
 
 const app = {
@@ -101,6 +104,36 @@ if (typeof Module !== 'undefined') {
         cppReady = true;
         if (previous) previous();
     };
+}
+
+function nearestSimIndex(value) {
+    const v = Math.max(SIM_STEPS[0], Number(value) || SIM_STEPS[0]);
+    const logV = Math.log(v);
+    let best = 0, bestDist = Infinity;
+    for (let i = 0; i < SIM_STEPS.length; i++) {
+        const dist = Math.abs(Math.log(SIM_STEPS[i]) - logV);
+        if (dist < bestDist) { bestDist = dist; best = i; }
+    }
+    return best;
+}
+
+const snapSims = (value) => SIM_STEPS[nearestSimIndex(value)];
+
+function setSimSlider(sliderId, valueId, sims) {
+    const idx = nearestSimIndex(sims);
+    const snapped = SIM_STEPS[idx];
+    const slider = $(sliderId);
+    slider.min = '0';
+    slider.max = String(SIM_STEPS.length - 1);
+    slider.step = '1';
+    slider.value = String(idx);
+    slider.setAttribute('aria-valuetext', String(snapped));
+    $(valueId).textContent = snapped;
+}
+
+function readSimSlider(sliderId) {
+    const idx = Math.max(0, Math.min(SIM_STEPS.length - 1, Math.round(Number($(sliderId).value))));
+    return SIM_STEPS[idx];
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -501,7 +534,7 @@ function undo() {
 function buildBoard() {
     const N = app.size;
     const { isCorner, throneSq } = app.game;  // corners only where the king escapes to one
-    boardTable.style.setProperty('--n', N);
+    boardWrap.style.setProperty('--n', N);
     boardEl.innerHTML = '';
     app.cells = [];
     for (let r = 0; r < N; r++) {
@@ -521,6 +554,20 @@ function buildBoard() {
             app.cells.push({ td, piece });
         }
         boardEl.appendChild(tr);
+    }
+    const ranks = $('board-ranks');
+    const files = $('board-files');
+    ranks.innerHTML = '';
+    files.innerHTML = '';
+    for (let r = 0; r < N; r++) {
+        const span = document.createElement('span');
+        span.textContent = String(N - r);
+        ranks.appendChild(span);
+    }
+    for (let c = 0; c < N; c++) {
+        const span = document.createElement('span');
+        span.textContent = String.fromCharCode(97 + c);
+        files.appendChild(span);
     }
 }
 
@@ -822,7 +869,9 @@ function startAnalysisExtras() {
 
 function showSearchStats(stats, suffix = '') {
     app.analysis.stats = stats;
-    if (app.evalMode === 'nn-mcts') setEval(toAttackerView(stats.value), `${stats.visits} visits${suffix}`);
+    if (app.evalMode === 'nn-mcts') {
+        setEval(toAttackerView(stats.value), `${stats.visits} ${stats.visits === 1 ? 'visit' : 'visits'}${suffix}`);
+    }
     if (app.policyMode === 'nn-mcts') renderSuggestions();
 }
 
@@ -949,7 +998,10 @@ function renderSuggestions() {
     let entries;
     if (app.policyMode === 'nn-mcts') {
         if (!app.analysis.stats) return;
-        entries = app.analysis.stats.children.map(c => ({ move: c.move, weight: c.visits, q: c.q }));
+        const ch = app.analysis.stats.children;
+        // With 1 simulation no child has been visited yet; show the network priors, as chooseMove does
+        const hasVisits = ch.some(c => c.visits > 0);
+        entries = ch.map(c => ({ move: c.move, weight: hasVisits ? c.visits : c.prior, q: c.q }));
     } else {
         if (!app.analysis.nn) return;
         entries = app.analysis.nn.children.map(c => ({ move: c.move, weight: c.prior, q: null }));
@@ -1226,8 +1278,7 @@ function openMenu() {
     for (const side of SIDES) {
         const p = app.players[side];
         $(`ng-${side}-type`).value = p.type;
-        $(`ng-${side}-sims`).value = p.simsBySize[app.size];
-        $(`ng-${side}-sims-value`).textContent = p.simsBySize[app.size];
+        setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, p.simsBySize[app.size]);
         $(`ng-${side}-depth`).value = p.depth;
         $(`ng-${side}-depth-value`).textContent = p.depth;
     }
@@ -1265,7 +1316,7 @@ function startGameFromMenu() {
     for (const side of SIDES) {
         const p = app.players[side];
         p.type = $(`ng-${side}-type`).value;
-        p.simsBySize[newGameForm.size()] = Number($(`ng-${side}-sims`).value);
+        p.simsBySize[newGameForm.size()] = readSimSlider(`ng-${side}-sims`);
         p.depth = Number($(`ng-${side}-depth`).value);
     }
     app.evalMode = $('ng-eval-mode').value;
@@ -1353,7 +1404,7 @@ function applyPrefs(prefs) {
     // are ignored, so the defaults apply)
     const readSims = (target, saved) => {
         for (const size of Object.keys(DEFAULT_SIMS)) {
-            if (saved && Number.isFinite(saved[size])) target[size] = saved[size];
+            if (saved && Number.isFinite(saved[size]) && saved[size] > 0) target[size] = snapSims(saved[size]);
         }
     };
     for (const side of SIDES) {
@@ -1383,16 +1434,14 @@ function showPlayOptions() {
     for (const side of SIDES) {
         const p = app.players[side];
         $(`${side}-type`).value = p.type;
-        $(`${side}-mcts-difficulty`).value = p.simsBySize[app.size];
-        $(`${side}-mcts-value`).textContent = p.simsBySize[app.size];
+        setSimSlider(`${side}-mcts-difficulty`, `${side}-mcts-value`, p.simsBySize[app.size]);
         $(`${side}-minimax-difficulty`).value = p.depth;
         $(`${side}-minimax-value`).textContent = p.depth;
         updateDifficultyVisibility(side);
     }
     $('eval-mode-select').value = app.evalMode;
     $('policy-mode-select').value = app.policyMode;
-    $('mcts-simulations-slider').value = app.analysisSimsBySize[app.size];
-    $('mcts-simulations-value').textContent = app.analysisSimsBySize[app.size];
+    setSimSlider('mcts-simulations-slider', 'mcts-simulations-value', app.analysisSimsBySize[app.size]);
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1416,9 +1465,11 @@ function bindEvents() {
             savePrefs();
             onPositionChanged();
         });
-        $(`${side}-mcts-difficulty`).addEventListener('input', (event) => {
-            app.players[side].simsBySize[app.size] = Number(event.target.value);
-            $(`${side}-mcts-value`).textContent = event.target.value;
+        $(`${side}-mcts-difficulty`).addEventListener('input', () => {
+            const sims = readSimSlider(`${side}-mcts-difficulty`);
+            app.players[side].simsBySize[app.size] = sims;
+            $(`${side}-mcts-difficulty`).setAttribute('aria-valuetext', String(sims));
+            $(`${side}-mcts-value`).textContent = sims;
             savePrefs();
         });
         $(`${side}-minimax-difficulty`).addEventListener('input', (event) => {
@@ -1468,8 +1519,7 @@ function bindEvents() {
         fillRulesetSelect(size, null);
         fillModelSelect($('ng-model'), size, defaultModelFor(newGameForm.rules()));
         for (const side of SIDES) {
-            $(`ng-${side}-sims`).value = app.players[side].simsBySize[size];
-            $(`ng-${side}-sims-value`).textContent = app.players[side].simsBySize[size];
+            setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, app.players[side].simsBySize[size]);
         }
         updateMenuOptions(size);
         updateMenuNotes();
@@ -1484,11 +1534,14 @@ function bindEvents() {
     $('ng-model').addEventListener('change', updateMenuNotes);
     for (const side of SIDES) {
         $(`ng-${side}-type`).addEventListener('change', () => updateMenuOptions(newGameForm.size()));
-        for (const what of ['sims', 'depth']) {
-            $(`ng-${side}-${what}`).addEventListener('input', (event) => {
-                $(`ng-${side}-${what}-value`).textContent = event.target.value;
-            });
-        }
+        $(`ng-${side}-sims`).addEventListener('input', () => {
+            const sims = readSimSlider(`ng-${side}-sims`);
+            $(`ng-${side}-sims`).setAttribute('aria-valuetext', String(sims));
+            $(`ng-${side}-sims-value`).textContent = sims;
+        });
+        $(`ng-${side}-depth`).addEventListener('input', (event) => {
+            $(`ng-${side}-depth-value`).textContent = event.target.value;
+        });
     }
     $('ng-start').addEventListener('click', startGameFromMenu);
     $('menu-back').addEventListener('click', closeMenu);
@@ -1507,11 +1560,16 @@ function bindEvents() {
         $('temperature-value').textContent = app.temperature.toFixed(2);
         savePrefs();
     });
-    $('mcts-simulations-slider').addEventListener('input', (event) => {
-        $('mcts-simulations-value').textContent = event.target.value;
+    $('mcts-simulations-slider').addEventListener('input', () => {
+        const sims = readSimSlider('mcts-simulations-slider');
+        $('mcts-simulations-slider').setAttribute('aria-valuetext', String(sims));
+        $('mcts-simulations-value').textContent = sims;
     });
-    $('mcts-simulations-slider').addEventListener('change', (event) => {
-        app.analysisSimsBySize[app.size] = Number(event.target.value);
+    $('mcts-simulations-slider').addEventListener('change', () => {
+        const sims = readSimSlider('mcts-simulations-slider');
+        app.analysisSimsBySize[app.size] = sims;
+        $('mcts-simulations-slider').setAttribute('aria-valuetext', String(sims));
+        $('mcts-simulations-value').textContent = sims;
         savePrefs();
         refreshAnalysis();
     });

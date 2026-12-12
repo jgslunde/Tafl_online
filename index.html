@@ -19,9 +19,13 @@
     </div>
 
     <div id="board-and-players">
-        <table id="board-table">
-            <tbody id="board"></tbody>
-        </table>
+        <div id="board-wrap">
+            <table id="board-table">
+                <tbody id="board"></tbody>
+            </table>
+            <div id="board-ranks" class="board-coords" aria-hidden="true"></div>
+            <div id="board-files" class="board-coords" aria-hidden="true"></div>
+        </div>
 
         <div id="player-names">
             <div id="defender-label"><span class="side-name">Defender:</span> <span class="side-type">Human</span></div>
@@ -106,8 +110,8 @@
                             </select>
                         </label>
                         <div id="ng-attacker-mcts" class="difficulty hidden">
-                            <label for="ng-attacker-sims">Simulations: <span id="ng-attacker-sims-value">200</span></label>
-                            <input type="range" id="ng-attacker-sims" min="10" max="2000" step="10" value="200">
+                            <label for="ng-attacker-sims">Simulations: <span id="ng-attacker-sims-value">300</span></label>
+                            <input type="range" id="ng-attacker-sims" min="0" max="7" step="1" value="5" list="sim-steps">
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                         <div id="ng-attacker-minimax" class="difficulty hidden">
@@ -125,8 +129,8 @@
                             </select>
                         </label>
                         <div id="ng-defender-mcts" class="difficulty hidden">
-                            <label for="ng-defender-sims">Simulations: <span id="ng-defender-sims-value">200</span></label>
-                            <input type="range" id="ng-defender-sims" min="10" max="2000" step="10" value="200">
+                            <label for="ng-defender-sims">Simulations: <span id="ng-defender-sims-value">300</span></label>
+                            <input type="range" id="ng-defender-sims" min="0" max="7" step="1" value="5" list="sim-steps">
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                         <div id="ng-defender-minimax" class="difficulty hidden">
@@ -181,8 +185,8 @@
                 </label>
                 <div class="hint">Randomness of the AI's moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play.</div>
 
-                <label class="field">Analysis simulations: <span id="mcts-simulations-value">200</span>
-                    <input type="range" id="mcts-simulations-slider" min="50" max="2000" step="50" value="200">
+                <label class="field">Analysis simulations: <span id="mcts-simulations-value">300</span>
+                    <input type="range" id="mcts-simulations-slider" min="0" max="7" step="1" value="5" list="sim-steps">
                 </label>
                 <div class="hint">Simulations for the eval bar and move suggestions on a human's turn (the AI players have their own setting). Each board size keeps its own simulation counts.</div>
 
@@ -226,8 +230,8 @@
                     <option value="minimax">AI: Minimax</option>
                 </select>
                 <div id="attacker-mcts-difficulty-container" class="difficulty hidden">
-                    <label for="attacker-mcts-difficulty">Simulations: <span id="attacker-mcts-value">200</span></label>
-                    <input type="range" id="attacker-mcts-difficulty" min="10" max="2000" step="10" value="200">
+                    <label for="attacker-mcts-difficulty">Simulations: <span id="attacker-mcts-value">300</span></label>
+                    <input type="range" id="attacker-mcts-difficulty" min="0" max="7" step="1" value="5" list="sim-steps">
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
                 <div id="attacker-minimax-difficulty-container" class="difficulty hidden">
@@ -250,8 +254,8 @@
                     <option value="minimax">AI: Minimax</option>
                 </select>
                 <div id="defender-mcts-difficulty-container" class="difficulty hidden">
-                    <label for="defender-mcts-difficulty">Simulations: <span id="defender-mcts-value">200</span></label>
-                    <input type="range" id="defender-mcts-difficulty" min="10" max="2000" step="10" value="200">
+                    <label for="defender-mcts-difficulty">Simulations: <span id="defender-mcts-value">300</span></label>
+                    <input type="range" id="defender-mcts-difficulty" min="0" max="7" step="1" value="5" list="sim-steps">
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
                 <div id="defender-minimax-difficulty-container" class="difficulty hidden">
@@ -303,6 +307,17 @@
             </div>
         </div>
     </div>
+
+    <datalist id="sim-steps">
+        <option value="0" label="1"></option>
+        <option value="1" label="3"></option>
+        <option value="2" label="10"></option>
+        <option value="3" label="30"></option>
+        <option value="4" label="100"></option>
+        <option value="5" label="300"></option>
+        <option value="6" label="1000"></option>
+        <option value="7" label="3000"></option>
+    </datalist>
 
     <!-- Rules engine and search (the network runs in searchWorker.js) -->
     <script src="tafl.js"></script>
