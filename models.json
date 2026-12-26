@@ -4,7 +4,7 @@
     "brandubh_2": "brandubh_2_baseline_400",
     "brandubh_2_5w": "brandubh_2_5w_line_200",
     "sami_tablut": "sami_tablut_baseline_600",
-    "copenhagen": "copenhagen_line_gpool_3000"
+    "copenhagen": "copenhagen_line_gpool_3800"
   },
   "models": [
     {
@@ -55,6 +55,13 @@
       "onnx": "checkpoints/copenhagen_v2_line_10x64_gpool_all_planes_3000.onnx",
       "info": "checkpoints/copenhagen_v2_line_10x64_gpool_all_planes_3000.json",
       "note": "Iteration 3000 of the Copenhagen v2 line network run, with all input planes."
+    },
+    {
+      "id": "copenhagen_line_gpool_3800",
+      "name": "Line 10x64 · global pool · all planes · it. 3800",
+      "onnx": "checkpoints/copenhagen_v2_line_10x64_gpool_all_planes_3800.onnx",
+      "info": "checkpoints/copenhagen_v2_line_10x64_gpool_all_planes_3800.json",
+      "note": "Iteration 3800 of the Copenhagen v2 line network run, with all input planes."
     }
   ]
 }
