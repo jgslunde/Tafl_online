@@ -4,14 +4,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Brandubh 2</title>
+    <title>Brandubh 2.5W</title>
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" href="favicon.ico" type="image/x-icon">
 </head>
 
 <body>
     <div id="game-info">
-        <span id="variant-label">Brandubh 2 7×7</span>
+        <span id="variant-label">Brandubh 2.5W 7×7</span>
         <span id="rules-label"></span>
         <span id="model-label"></span>
         <div id="model-warning" class="hidden"></div>
@@ -63,15 +63,18 @@
                     warns when the rules differ.
                 </p>
                 <p>
-                    "Minimax" (7×7 only) searches every line a fixed number of moves deep and judges the
-                    positions with hand-written rules (heuristics). It was written for older Brandubh rules, so a move it
-                    suggests that these rules forbid is replaced by a random one. It plays oddly until it finds a forced win.
+                    "Minimax" searches like the chess engine Stockfish: it looks many moves ahead, skips lines
+                    that cannot matter (alpha-beta search), and judges the positions with a small, fast neural
+                    network that learned from the big ones. It visits up to millions of positions per move; more
+                    positions make it stronger and slower. It plays one rule set on each board: Brandubh 2.5W,
+                    Sami Tablut and Copenhagen Hnefatafl.
                 </p>
                 <p>
                     The evaluation is shown from the attackers' side: positive when they are ahead, negative when the
                     defenders are. It is on a chess engine's scale: about +1 is a clear edge, +5 almost a win. It is
-                    made from the network's value, which goes from −1 (the defenders win) to +1 (the attackers win),
-                    with the conversion Leela Chess Zero uses.
+                    made from the AI's value, which goes from −1 (the defenders win) to +1 (the attackers win),
+                    with the conversion Leela Chess Zero uses. When Minimax has found a forced win, the eval bar
+                    shows in how many moves, the moves of both sides counted.
                     Move suggestions show each move's share of the search, and its evaluation on the same scale,
                     also from the attackers' side.
                 </p>
@@ -115,8 +118,8 @@
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                         <div id="ng-attacker-minimax" class="difficulty hidden">
-                            <label for="ng-attacker-depth">Depth: <span id="ng-attacker-depth-value">4</span></label>
-                            <input type="range" id="ng-attacker-depth" min="1" max="7" step="1" value="4">
+                            <label for="ng-attacker-positions">Positions: <span id="ng-attacker-positions-value">30K</span></label>
+                            <input type="range" id="ng-attacker-positions" min="0" max="10" step="1" value="5">
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                     </div>
@@ -134,8 +137,8 @@
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                         <div id="ng-defender-minimax" class="difficulty hidden">
-                            <label for="ng-defender-depth">Depth: <span id="ng-defender-depth-value">4</span></label>
-                            <input type="range" id="ng-defender-depth" min="1" max="7" step="1" value="4">
+                            <label for="ng-defender-positions">Positions: <span id="ng-defender-positions-value">30K</span></label>
+                            <input type="range" id="ng-defender-positions" min="0" max="10" step="1" value="5">
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                     </div>
@@ -149,7 +152,7 @@
                     <label class="field">Eval bar
                         <select id="ng-eval-mode">
                             <option value="off">Off</option>
-                            <option value="heuristic">Heuristics</option>
+                            <option value="minimax">Minimax</option>
                             <option value="nn">NN</option>
                             <option value="nn-mcts">NN + MCTS</option>
                         </select>
@@ -221,7 +224,7 @@
                 <div class="config-label">
                     Attacker
                     <span class="tooltip-icon">?
-                        <span class="tooltip-text">Who plays the attackers (black). "NN + MCTS" is a neural network with a tree search and plays most naturally. "Minimax" exists for 7×7 boards only.</span>
+                        <span class="tooltip-text">Who plays the attackers (black). "NN + MCTS" is a neural network with a tree search. "Minimax" works like a chess engine and is stronger at its high settings, but plays only one rule set on each board.</span>
                     </span>
                 </div>
                 <select id="attacker-type">
@@ -235,8 +238,8 @@
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
                 <div id="attacker-minimax-difficulty-container" class="difficulty hidden">
-                    <label for="attacker-minimax-difficulty">Depth: <span id="attacker-minimax-value">4</span></label>
-                    <input type="range" id="attacker-minimax-difficulty" min="1" max="7" step="1" value="4">
+                    <label for="attacker-minimax-difficulty">Positions: <span id="attacker-minimax-value">30K</span></label>
+                    <input type="range" id="attacker-minimax-difficulty" min="0" max="10" step="1" value="5">
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
             </div>
@@ -245,7 +248,7 @@
                 <div class="config-label">
                     Defender
                     <span class="tooltip-icon">?
-                        <span class="tooltip-text">Who plays the defenders (white) and the king. "NN + MCTS" is a neural network with a tree search and plays most naturally. "Minimax" exists for 7×7 boards only.</span>
+                        <span class="tooltip-text">Who plays the defenders (white) and the king. "NN + MCTS" is a neural network with a tree search. "Minimax" works like a chess engine and is stronger at its high settings, but plays only one rule set on each board.</span>
                     </span>
                 </div>
                 <select id="defender-type">
@@ -259,8 +262,8 @@
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
                 <div id="defender-minimax-difficulty-container" class="difficulty hidden">
-                    <label for="defender-minimax-difficulty">Depth: <span id="defender-minimax-value">4</span></label>
-                    <input type="range" id="defender-minimax-difficulty" min="1" max="7" step="1" value="4">
+                    <label for="defender-minimax-difficulty">Positions: <span id="defender-minimax-value">30K</span></label>
+                    <input type="range" id="defender-minimax-difficulty" min="0" max="10" step="1" value="5">
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
             </div>
@@ -269,12 +272,12 @@
                 <div class="config-label">
                     Eval bar
                     <span class="tooltip-icon">?
-                        <span class="tooltip-text">Position evaluation. "NN" is the network's own judgement, "NN + MCTS" the result of a tree search (most accurate). "Heuristics" uses the Minimax AI's hand-written rules (7×7 boards only).</span>
+                        <span class="tooltip-text">Position evaluation. "NN" is the network's own judgement, "NN + MCTS" the result of a tree search. "Minimax" is the result of a Minimax search of a million positions (only for the rules Minimax plays).</span>
                     </span>
                 </div>
                 <select id="eval-mode-select">
                     <option value="off">Off</option>
-                    <option value="heuristic">Heuristics</option>
+                    <option value="minimax">Minimax</option>
                     <option value="nn">NN</option>
                     <option value="nn-mcts" selected>NN + MCTS</option>
                 </select>
@@ -319,13 +322,11 @@
         <option value="7" label="3000"></option>
     </datalist>
 
-    <!-- Rules engine and search (the network runs in searchWorker.js) -->
+    <!-- Rules engine and search (the network runs in searchWorker.js, Minimax in engine/engine_worker.js) -->
     <script src="tafl.js"></script>
     <script src="mcts.js"></script>
     <script src="network.js"></script>
     <script src="searchClient.js"></script>
-    <!-- Minimax AI (C++ compiled to WebAssembly, 7×7 boards only) -->
-    <script src="Cpp_ai.js"></script>
     <script src="script.js"></script>
 </body>
 

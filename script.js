@@ -4,7 +4,7 @@
  * The game itself is a TaflGame (tafl.js); the DOM only shows it. The network and the tree search
  * run in a Web Worker (searchWorker.js, reached through searchClient.js). Which models exist, and
  * the rules and search settings each was trained with, comes from models.json and the models'
- * .json descriptions.
+ * .json descriptions. The Minimax AI runs in Web Workers of its own (the folder engine/).
  */
 'use strict';
 
@@ -18,8 +18,8 @@ const PIECE_GLYPHS = { [ATTACKER]: '⚫', [DEFENDER]: '⚪', [KING]: '⬜' };
 const PIECE_CLASSES = { [ATTACKER]: 'attacker', [DEFENDER]: 'defender', [KING]: 'king' };
 // Previous positions a game keeps, for networks with history input planes
 const KEEP_BOARDS = 32;
-// The rule set a new game of each board size starts with: the most played rules of that size
-const DEFAULT_RULESETS = { 7: 'brandubh_2', 9: 'sami_tablut', 11: 'copenhagen' };
+// The rule set a new game of each board size starts with: one that both AIs can play
+const DEFAULT_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
 // Display names of the rule sets, and the defenders' share of wins in human games on
 // aagenielsen.dk (a draw counts half; RULESETS.md in the training code)
 const RULESET_INFO = {
@@ -45,6 +45,13 @@ const SIM_STEPS = [1, 3, 10, 30, 100, 300, 1000, 3000];
 const DEFAULT_SIMS = { 7: 1000, 9: 300, 11: 300 };
 // Endless analysis stops here: the search tree grows with every simulation
 const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
+// The rule set of each board size that Minimax has a network for. It is offered for these only:
+// without its network it plays much weaker.
+const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
+// Strength levels of Minimax: the positions it visits per move (the last takes some 2 to 4 s on a
+// desktop computer). The eval bar's search visits MINIMAX_EVAL_POSITIONS.
+const MINIMAX_POSITIONS = [100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000, 3000000, 10000000];
+const MINIMAX_EVAL_POSITIONS = 1000000;
 const SLIDE_MS = 400;
 const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
@@ -55,7 +62,7 @@ const boardEl = $('board');
 
 const app = {
     size: 7,
-    rules: RULESETS.brandubh_2,
+    rules: RULESETS[DEFAULT_RULESETS[7]],
     game: null,
     history: [],          // [{game, lastMove}] before each move, for undo
     lastMove: null,
@@ -71,8 +78,9 @@ const app = {
     msPerCall: null,
     searchParams: modelSearchSettings(null),
     players: {
-        attacker: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, depth: 4 },
-        defender: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, depth: 4 },
+        // minimaxLevel is an index into MINIMAX_POSITIONS
+        attacker: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 5 },
+        defender: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 5 },
     },
     evalMode: 'nn-mcts',
     policyMode: 'off',
@@ -93,17 +101,6 @@ try {
     client = new SearchClient('searchWorker.js');
 } catch (error) {
     console.error('[Page] Cannot start the search worker:', error);
-}
-
-// The Minimax AI is C++ compiled to WebAssembly (Cpp_ai.js); it knows only 7x7 boards, and only the
-// old Brandubh rules, so its moves are checked against the engine
-let cppReady = false;
-if (typeof Module !== 'undefined') {
-    const previous = Module.onRuntimeInitialized;
-    Module.onRuntimeInitialized = () => {
-        cppReady = true;
-        if (previous) previous();
-    };
 }
 
 function nearestSimIndex(value) {
@@ -134,6 +131,14 @@ function setSimSlider(sliderId, valueId, sims) {
 function readSimSlider(sliderId) {
     const idx = Math.max(0, Math.min(SIM_STEPS.length - 1, Math.round(Number($(sliderId).value))));
     return SIM_STEPS[idx];
+}
+
+/** Show a Minimax level on its slider, and the positions it stands for (as 300, 30K or 10M). */
+function setMinimaxSlider(sliderId, valueId, level) {
+    const text = MINIMAX_POSITIONS[level].toLocaleString('en', { notation: 'compact' });
+    $(sliderId).value = level;
+    $(sliderId).setAttribute('aria-valuetext', text);
+    $(valueId).textContent = text;
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -351,6 +356,9 @@ const currentSide = () => SIDES[app.game.currentPlayer];
 const isAITurn = () => !app.game.gameOver && app.players[currentSide()].type !== 'human';
 // Whether the player to move is the NN + MCTS AI, whose own search then feeds the eval bar and suggestions
 const aiSearchesNow = () => isAITurn() && app.players[currentSide()].type === 'mcts' && app.modelState === 'ready';
+// Whether the player to move is Minimax: chosen, or standing in for NN + MCTS when there is no network
+const minimaxSearchesNow = () => isAITurn() && (app.players[currentSide()].type === 'minimax' ||
+    (['none', 'error'].includes(app.modelState) && MINIMAX_RULESETS[app.size] === app.rules.name));
 const toAttackerView = (value) => (app.game.currentPlayer === ATTACKER_PLAYER ? value : -value);
 
 /** Put the starting position of `rules` on the board, without starting anything. */
@@ -358,6 +366,7 @@ function setUpBoard(rules) {
     app.epoch++;
     app.animating = false;
     removeFloatingPieces();
+    stopMinimax(true);
     app.rules = Tafl.normalizeRules(rules);
     app.size = app.rules.board_size;
     app.game = new TaflGame(app.rules);
@@ -387,6 +396,7 @@ function newGame(rules, model) {
 function invalidate() {
     app.token++;
     if (client) client.cancel();
+    stopMinimax();
     app.analysisJobs = [];
     setThinking(false);
 }
@@ -425,21 +435,16 @@ async function runAI(token) {
     let move = app.game.winningMove();
     if (move !== null) {
         // played below
-    } else if (config.type === 'minimax' && app.size === 7) {
-        if (!cppReady) {
-            setTimeout(() => runAI(token), 200);
-            return;
-        }
+    } else if (minimaxSearchesNow()) {
+        if (config.type !== 'minimax') showStatus('No network available: the AI plays with Minimax instead.', true);
         setThinking(true);
-        await nextPaint();
-        if (token !== app.token) return;
-        move = runMinimax(app.game, config.depth).move;
-        if (!app.game.isLegalMove(move)) {
-            // It knows only the old Brandubh rules; this one is forbidden here (the throne, say)
-            console.warn(`[AI] Minimax chose ${Tafl.moveName(app.size, move)}, which these rules forbid`);
-            const legal = app.game.legalMoves();
-            move = legal[Math.floor(Math.random() * legal.length)];
-            showStatus('Minimax chose a move these rules forbid; it played a random move instead.', false, 5000);
+        try {
+            const result = await runMinimax(currentSide(), MINIMAX_POSITIONS[config.minimaxLevel]);
+            if (token !== app.token) return;
+            showMinimaxResult(result);
+            move = result.move;
+        } catch (error) {
+            console.error('[AI] Minimax failed:', error);
         }
     } else if (config.type === 'mcts' && app.modelState === 'loading') {
         // The model's arrival calls onPositionChanged, which starts the AI again
@@ -470,18 +475,11 @@ async function runAI(token) {
     if (move !== null) await playMove(move);
 }
 
-/** A move when the chosen AI cannot play: Minimax on 7x7 if it gives a legal move, else random. */
+/** A random move, for when neither the network nor Minimax can play. */
 function fallbackMove() {
     const legal = app.game.legalMoves();
     if (legal.length === 0) return null;
-    if (app.size === 7 && cppReady) {
-        const { move } = runMinimax(app.game, 3);
-        if (app.game.isLegalMove(move)) {
-            showStatus('No network available: the AI plays with Minimax instead.', true);
-            return move;
-        }
-    }
-    showStatus('No network available: the AI plays random moves.', true);
+    showStatus('The AI could not search: it plays random moves.', true);
     return legal[Math.floor(Math.random() * legal.length)];
 }
 
@@ -765,9 +763,6 @@ function removeFloatingPieces() {
     document.querySelectorAll('.moving-piece, #board .piece.fading').forEach(el => el.remove());
 }
 
-// Time for the browser to paint (a timer, not requestAnimationFrame, which stops in background tabs)
-const nextPaint = () => new Promise(resolve => setTimeout(resolve, 30));
-
 // ----------------------------------------------------------------------------------------------
 // Evaluation and move suggestions
 // ----------------------------------------------------------------------------------------------
@@ -781,11 +776,7 @@ function startAnalysis(token, aiSearches) {
     // One network call for the network's evaluation or suggestions, and for the outlook on the eval bar
     const wantNN = app.evalMode !== 'off' || app.policyMode === 'nn';
     const wantMCTS = !aiSearches && (app.evalMode === 'nn-mcts' || app.policyMode === 'nn-mcts');
-    if (app.evalMode === 'heuristic') {
-        setTimeout(() => {
-            if (token === app.token && !app.animating) heuristicEval(token);
-        }, 50);
-    }
+    if (app.evalMode === 'minimax') minimaxEval();
     const needsModel = wantNN || wantMCTS || (aiSearches && app.evalMode === 'nn-mcts');
     if (app.modelState !== 'ready') {
         if (needsModel && (app.evalMode === 'nn' || app.evalMode === 'nn-mcts')) {
@@ -844,10 +835,10 @@ function refreshAnalysis() {
     startAnalysis(app.token, false);
 }
 
-/** On an AI's turn: the network or heuristic evaluation, if the eval bar or suggestions show one. */
+/** On an AI's turn: the evaluation of the network or Minimax, if the eval bar or suggestions show one. */
 function startAnalysisExtras() {
     const token = app.token;
-    if (app.evalMode === 'heuristic') heuristicEval(token);
+    if (app.evalMode === 'minimax') minimaxEval();
     if (app.evalMode === 'off' && app.policyMode !== 'nn') return;
     const show = (result) => {
         if (app.evalMode === 'nn') setEval(toAttackerView(result.value), 'network');
@@ -875,19 +866,29 @@ function showSearchStats(stats, suffix = '') {
     if (app.policyMode === 'nn-mcts') renderSuggestions();
 }
 
-function heuristicEval(token) {
-    if (app.size !== 7) {
-        setEval(null, 'heuristics: 7×7 only');
-        return;
+/** Evaluate the current position with a Minimax search, for the eval bar. */
+async function minimaxEval() {
+    setEval(null, 'searching…');
+    // A search of this position that is already running shows its result when it is done: that of
+    // the AI to move, or an earlier one for the eval bar
+    if (minimaxSearchesNow() || (minimax.evalBar && minimax.evalBar.busy)) return;
+    const token = app.token;
+    try {
+        const result = await runMinimax('evalBar', MINIMAX_EVAL_POSITIONS);
+        if (token === app.token) showMinimaxResult(result);
+    } catch (error) {
+        console.error('[Analysis] Minimax failed:', error);
+        if (token === app.token && app.evalMode === 'minimax') setEval(null, 'Minimax failed');
     }
-    if (!cppReady) {
-        setTimeout(() => token === app.token && heuristicEval(token), 200);
-        return;
-    }
-    const value = toAttackerView(runMinimax(app.game, 4).eval);
-    // The heuristics use a wider scale than the network's [-1, 1]
-    const text = value > 5 ? 'attackers winning' : value < -5 ? 'defenders winning' : value.toFixed(2);
-    if (token === app.token) setEval(value, 'heuristics, depth 4', text);
+}
+
+function showMinimaxResult({ score, winChance, depth }) {
+    if (app.evalMode !== 'minimax') return;
+    const value = toAttackerView(2 * winChance - 1);
+    // A score of ±(30000 - n) is a proven win in n moves (the moves of both sides counted)
+    const movesToWin = 30000 - Math.abs(score);
+    const text = movesToWin < 1000 ? `${value > 0 ? 'attackers' : 'defenders'} win in ${movesToWin}` : null;
+    setEval(value, `Minimax, depth ${depth}`, text);
 }
 
 function updateEvalVisibility() {
@@ -957,8 +958,8 @@ function chessScore(value) {
 /**
  * Show an evaluation from the attackers' side (+1 attackers win), or null for none. Without a value
  * the bar stays where the last one put it, dimmed, so a new search moves it on from there.
- * The number shown is a chess-like score made from the value; `text` replaces it (for the
- * heuristics, whose values are on another scale, and for a finished game).
+ * The number shown is a chess-like score made from the value; `text` replaces it (for a proven win
+ * and a finished game).
  */
 function setEval(value, detail, text = null) {
     updateEvalVisibility();
@@ -974,12 +975,11 @@ function setEval(value, detail, text = null) {
         bar.style.left = `${((Math.max(-1, Math.min(1, value)) + 1) / 2) * 100}%`;
     }
     // The value itself (-1 to +1) is in the outlook card
-    const shown = !missing && app.evalMode !== 'heuristic';
-    $('outlook-value').children[1].textContent = shown ? `${value >= 0 ? '+' : ''}${value.toFixed(3)}` : '–';
+    $('outlook-value').children[1].textContent = missing ? '–' : `${value >= 0 ? '+' : ''}${value.toFixed(3)}`;
     $('eval-detail').textContent = detail || '';
 }
 
-/** Put the eval bar back in the middle: for a new game, or an evaluation on another scale. */
+/** Put the eval bar back in the middle: for a new game, or another kind of evaluation. */
 function centerEval() {
     $('eval-bar').style.left = '50%';
 }
@@ -1037,29 +1037,49 @@ function renderSuggestions() {
 }
 
 // ----------------------------------------------------------------------------------------------
-// Minimax AI (C++/WebAssembly, 7×7 only)
+// Minimax AI (C++/WebAssembly, the folder engine/)
 // ----------------------------------------------------------------------------------------------
 
+// The workers that run Minimax: {worker, busy} for 'attacker', 'defender' and 'evalBar'. A worker
+// remembers what it found out earlier in the game. Each user has its own, because a weak player
+// would otherwise find the good moves of a deeper search in that memory (about 70 MB each).
+const minimax = {};
+
 /**
- * Ask the C++ Minimax for a move and its evaluation (for the player to move). It knows only one
- * Brandubh rule set, so callers check its move against the engine.
+ * Search the current position with Minimax for one of its users, visiting this many positions.
+ * Resolves with {move, score, winChance, depth, ...} (see `search` in engine/tafl_engine.js), or
+ * never, if stopMinimax ends the search.
  */
-function runMinimax(game, depth) {
-    const size = game.board.length;
-    const pointers = Array.from({ length: 5 }, () => Module._malloc(4));
-    const boardPtr = Module._malloc(size * 4);
-    try {
-        new Int32Array(Module.HEAP32.buffer, boardPtr, size).set(game.board);
-        const player = game.currentPlayer === ATTACKER_PLAYER ? 1 : -1;
-        Module._AI_web_get_move(...pointers, boardPtr, player, depth);
-        // Read through fresh views: the call may have grown (and replaced) the memory buffer
-        const value = new Float32Array(Module.HEAP32.buffer, pointers[0], 1)[0];
-        const [fromX, fromY, toX, toY] = pointers.slice(1).map(p => new Int32Array(Module.HEAP32.buffer, p, 1)[0]);
-        const N = game.N;
-        return { move: encodeMove(fromY * N + fromX, toY * N + toX), eval: value };
-    } finally {
-        pointers.forEach(p => Module._free(p));
-        Module._free(boardPtr);
+function runMinimax(user, positions) {
+    return new Promise((resolve, reject) => {
+        minimax[user] = minimax[user] || { worker: new Worker('engine/engine_worker.js') };
+        const { worker } = minimax[user];
+        const fail = (message) => {
+            worker.terminate();
+            delete minimax[user];  // the next search tries again with a new worker
+            reject(new Error(message));
+        };
+        worker.onerror = (event) => fail(event.message || 'The Minimax worker failed to start');
+        worker.onmessage = ({ data }) => {
+            if (data.error) {
+                fail(data.error);
+                return;
+            }
+            minimax[user].busy = false;
+            resolve(data.result);
+        };
+        const moves = [...app.history.map(entry => entry.lastMove), app.lastMove].filter(move => move !== null);
+        worker.postMessage({ size: app.size, rules: app.rules.name, moves, nodes: positions });
+        minimax[user].busy = true;
+    });
+}
+
+/** End the running Minimax searches, which only works by ending their workers; or end all workers. */
+function stopMinimax(all = false) {
+    for (const user of Object.keys(minimax)) {
+        if (!all && !minimax[user].busy) continue;
+        minimax[user].worker.terminate();
+        delete minimax[user];
     }
 }
 
@@ -1190,40 +1210,45 @@ function fillModelSelect(select, size, selected) {
 }
 
 /**
- * Offer in a player menu the AIs a board size allows (Minimax only on 7x7, NN + MCTS only with a
- * model) and select `type` there, or the player that replaces it when the board does not allow it.
- * Returns the selected type.
+ * Offer in a player menu the AIs that can play these rules (Minimax only with its network, NN + MCTS
+ * only with a model for the board size) and select `type` there, or the player that replaces it when
+ * it cannot. Returns the selected type.
  */
-function offerPlayerTypes(select, size, type) {
-    const hasModel = modelsForSize(size).length > 0 && client !== null;
-    const mcts = select.querySelector('option[value="mcts"]');
-    const minimax = select.querySelector('option[value="minimax"]');
-    mcts.disabled = !hasModel;
-    mcts.textContent = hasModel ? 'AI: NN + MCTS' : 'AI: NN + MCTS (no model)';
-    minimax.disabled = size !== 7;
-    minimax.textContent = size === 7 ? 'AI: Minimax' : 'AI: Minimax (7×7 only)';
-    if (type === 'minimax' && size !== 7) type = hasModel ? 'mcts' : 'human';
+function offerPlayerTypes(select, rules, type) {
+    const hasModel = modelsForSize(rules.board_size).length > 0 && client !== null;
+    const mctsOption = select.querySelector('option[value="mcts"]');
+    mctsOption.disabled = !hasModel;
+    mctsOption.textContent = hasModel ? 'AI: NN + MCTS' : 'AI: NN + MCTS (no model)';
+    const hasMinimax = offerMinimax(select, rules, 'AI: Minimax');
+    if (type === 'minimax' && !hasMinimax) type = hasModel ? 'mcts' : 'human';
     if (type === 'mcts' && !hasModel) type = 'human';
     select.value = type;
     return type;
 }
 
-/** The same for an eval bar menu: the heuristic evaluation exists for 7x7 only. */
-function offerEvalModes(select, size, mode) {
-    const heuristic = select.querySelector('option[value="heuristic"]');
-    heuristic.disabled = size !== 7;
-    heuristic.textContent = size === 7 ? 'Heuristics' : 'Heuristics (7×7 only)';
-    if (mode === 'heuristic' && size !== 7) mode = 'nn-mcts';
+/** The same for an eval bar menu. */
+function offerEvalModes(select, rules, mode) {
+    const hasMinimax = offerMinimax(select, rules, 'Minimax');
+    if (mode === 'minimax' && !hasMinimax) mode = 'nn-mcts';
     select.value = mode;
     return mode;
 }
 
+/** Enable a menu's Minimax option if Minimax plays these rules, else say in it which ones it plays. */
+function offerMinimax(select, rules, label) {
+    const name = MINIMAX_RULESETS[rules.board_size];
+    const option = select.querySelector('option[value="minimax"]');
+    option.disabled = rules.name !== name;
+    option.textContent = option.disabled ? `${label} (${RULESET_INFO[name].title} only)` : label;
+    return !option.disabled;
+}
+
 function updatePlayerOptions() {
     for (const side of SIDES) {
-        app.players[side].type = offerPlayerTypes($(`${side}-type`), app.size, app.players[side].type);
+        app.players[side].type = offerPlayerTypes($(`${side}-type`), app.rules, app.players[side].type);
         updateDifficultyVisibility(side);
     }
-    app.evalMode = offerEvalModes($('eval-mode-select'), app.size, app.evalMode);
+    app.evalMode = offerEvalModes($('eval-mode-select'), app.rules, app.evalMode);
 }
 
 function updateDifficultyVisibility(side) {
@@ -1279,12 +1304,11 @@ function openMenu() {
         const p = app.players[side];
         $(`ng-${side}-type`).value = p.type;
         setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, p.simsBySize[app.size]);
-        $(`ng-${side}-depth`).value = p.depth;
-        $(`ng-${side}-depth-value`).textContent = p.depth;
+        setMinimaxSlider(`ng-${side}-positions`, `ng-${side}-positions-value`, p.minimaxLevel);
     }
     $('ng-eval-mode').value = app.evalMode;
     $('ng-policy-mode').value = app.policyMode;
-    updateMenuOptions(app.size);
+    updateMenuOptions();
     updateMenuNotes();
     // Before the first game there is nothing to go back to
     $('menu-close').classList.toggle('hidden', !app.started);
@@ -1302,14 +1326,15 @@ function closeMenu() {
     onPositionChanged();
 }
 
-/** The players and the eval bar the menu offers for a board size; keeps what is chosen where it can. */
-function updateMenuOptions(size) {
+/** The players and the eval bar the menu offers for its rule set; keeps what is chosen where it can. */
+function updateMenuOptions() {
+    const rules = newGameForm.rules();
     for (const side of SIDES) {
-        const type = offerPlayerTypes($(`ng-${side}-type`), size, $(`ng-${side}-type`).value);
+        const type = offerPlayerTypes($(`ng-${side}-type`), rules, $(`ng-${side}-type`).value);
         $(`ng-${side}-mcts`).classList.toggle('hidden', type !== 'mcts');
         $(`ng-${side}-minimax`).classList.toggle('hidden', type !== 'minimax');
     }
-    offerEvalModes($('ng-eval-mode'), size, $('ng-eval-mode').value);
+    offerEvalModes($('ng-eval-mode'), rules, $('ng-eval-mode').value);
 }
 
 function startGameFromMenu() {
@@ -1317,7 +1342,7 @@ function startGameFromMenu() {
         const p = app.players[side];
         p.type = $(`ng-${side}-type`).value;
         p.simsBySize[newGameForm.size()] = readSimSlider(`ng-${side}-sims`);
-        p.depth = Number($(`ng-${side}-depth`).value);
+        p.minimaxLevel = Number($(`ng-${side}-positions`).value);
     }
     app.evalMode = $('ng-eval-mode').value;
     app.policyMode = $('ng-policy-mode').value;
@@ -1412,9 +1437,9 @@ function applyPrefs(prefs) {
         if (!p) continue;
         if (['human', 'mcts', 'minimax'].includes(p.type)) app.players[side].type = p.type;
         readSims(app.players[side].simsBySize, p.simsBySize);
-        if (Number.isFinite(p.depth)) app.players[side].depth = p.depth;
+        if (MINIMAX_POSITIONS[p.minimaxLevel]) app.players[side].minimaxLevel = p.minimaxLevel;
     }
-    if (['off', 'heuristic', 'nn', 'nn-mcts'].includes(prefs.evalMode)) app.evalMode = prefs.evalMode;
+    if (['off', 'minimax', 'nn', 'nn-mcts'].includes(prefs.evalMode)) app.evalMode = prefs.evalMode;
     if (['off', 'nn', 'nn-mcts'].includes(prefs.policyMode)) app.policyMode = prefs.policyMode;
     if (Number.isFinite(prefs.temperature)) app.temperature = prefs.temperature;
     readSims(app.analysisSimsBySize, prefs.analysisSimsBySize);
@@ -1435,8 +1460,7 @@ function showPlayOptions() {
         const p = app.players[side];
         $(`${side}-type`).value = p.type;
         setSimSlider(`${side}-mcts-difficulty`, `${side}-mcts-value`, p.simsBySize[app.size]);
-        $(`${side}-minimax-difficulty`).value = p.depth;
-        $(`${side}-minimax-value`).textContent = p.depth;
+        setMinimaxSlider(`${side}-minimax-difficulty`, `${side}-minimax-value`, p.minimaxLevel);
         updateDifficultyVisibility(side);
     }
     $('eval-mode-select').value = app.evalMode;
@@ -1473,8 +1497,8 @@ function bindEvents() {
             savePrefs();
         });
         $(`${side}-minimax-difficulty`).addEventListener('input', (event) => {
-            app.players[side].depth = Number(event.target.value);
-            $(`${side}-minimax-value`).textContent = event.target.value;
+            app.players[side].minimaxLevel = Number(event.target.value);
+            setMinimaxSlider(`${side}-minimax-difficulty`, `${side}-minimax-value`, app.players[side].minimaxLevel);
             savePrefs();
         });
     }
@@ -1521,7 +1545,7 @@ function bindEvents() {
         for (const side of SIDES) {
             setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, app.players[side].simsBySize[size]);
         }
-        updateMenuOptions(size);
+        updateMenuOptions();
         updateMenuNotes();
     });
     $('ng-ruleset').addEventListener('change', () => {
@@ -1529,18 +1553,19 @@ function bindEvents() {
         const rules = newGameForm.rules();
         const model = defaultModelFor(rules);
         if (model && Tafl.rulesEqual(model.rules, rules)) $('ng-model').value = model.id;
+        updateMenuOptions();
         updateMenuNotes();
     });
     $('ng-model').addEventListener('change', updateMenuNotes);
     for (const side of SIDES) {
-        $(`ng-${side}-type`).addEventListener('change', () => updateMenuOptions(newGameForm.size()));
+        $(`ng-${side}-type`).addEventListener('change', updateMenuOptions);
         $(`ng-${side}-sims`).addEventListener('input', () => {
             const sims = readSimSlider(`ng-${side}-sims`);
             $(`ng-${side}-sims`).setAttribute('aria-valuetext', String(sims));
             $(`ng-${side}-sims-value`).textContent = sims;
         });
-        $(`ng-${side}-depth`).addEventListener('input', (event) => {
-            $(`ng-${side}-depth-value`).textContent = event.target.value;
+        $(`ng-${side}-positions`).addEventListener('input', (event) => {
+            setMinimaxSlider(`ng-${side}-positions`, `ng-${side}-positions-value`, Number(event.target.value));
         });
     }
     $('ng-start').addEventListener('click', startGameFromMenu);

@@ -182,7 +182,7 @@ async function main() {
         const count = (selector) => evaluate(`document.querySelectorAll('${selector}').length`);
         const highlight = (sq) => evaluate(`getComputedStyle(document.querySelector('#board td[data-sq="${sq}"]'), '::before').opacity`);
 
-        // --- Load: the main menu, set to Brandubh 2 (7x7) ---
+        // --- Load: the main menu, set to Brandubh 2.5W (7x7) ---
         const menuOpen = () => evaluate('!document.getElementById("menuText").classList.contains("hidden")');
         const escape = () => evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
         const offered = (id, value) => evaluate(`!document.querySelector('#${id} option[value="${value}"]').disabled`);
@@ -195,16 +195,32 @@ async function main() {
         await screenshot('start_menu.png');
         await escape();
         check(await menuOpen(), 'Escape does not close it before the first game');
-        check(await evaluate('document.getElementById("ng-variant").value') === '7' && await evaluate('document.getElementById("ng-ruleset").value') === 'brandubh_2',
-            'it offers Brandubh 2 on a 7x7 board first');
-        check(await offered('ng-defender-type', 'mcts') && await offered('ng-defender-type', 'minimax') &&
-            await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_baseline_400',
-            'on 7x7 it offers both AIs, with the Brandubh 2 network');
-        check(await offered('ng-ruleset', 'brandubh_1') && await offered('ng-ruleset', 'brandubh_2_5w'), 'it offers the other Brandubh rule sets');
-        await setSelect('ng-variant', '11');
-        check(await offered('ng-defender-type', 'mcts') && !(await offered('ng-defender-type', 'minimax')) && !(await offered('ng-eval-mode', 'heuristic')),
-            'on 11x11 it offers the NN + MCTS player, and neither Minimax nor the heuristics');
+        check(await evaluate('document.getElementById("ng-variant").value') === '7' && await evaluate('document.getElementById("ng-ruleset").value') === 'brandubh_2_5w',
+            'it offers Brandubh 2.5W on a 7x7 board first');
+        // Minimax plays one rule set per board size; choosing other rules replaces it
+        const minimaxOffered = async () => await offered('ng-defender-type', 'minimax') && await offered('ng-eval-mode', 'minimax');
+        check(await offered('ng-defender-type', 'mcts') && await minimaxOffered() &&
+            await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_5w_line_200',
+            'it offers both AIs, with the Brandubh 2.5W network');
+        await setSelect('ng-ruleset', 'brandubh_2');
+        check(await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_baseline_400', 'choosing Brandubh 2 chooses its network');
+        check(!(await minimaxOffered()) && (await evaluate('document.querySelector("#ng-defender-type option[value=minimax]").textContent')).includes('Brandubh 2.5W only'),
+            'it does not offer Minimax for Brandubh 2, and says which rules Minimax plays');
+        for (const [size, own, other] of [[7, 'brandubh_2_5w', 'brandubh_1'], [9, 'sami_tablut', 'sami_tablut_2026'], [11, 'copenhagen', 'fetlar']]) {
+            await setSelect('ng-variant', size);
+            await setSelect('ng-ruleset', own);
+            check(await minimaxOffered(), `it offers Minimax for ${own}`);
+            await setSelect('ng-defender-type', 'minimax');
+            await setSelect('ng-eval-mode', 'minimax');
+            await setSelect('ng-ruleset', other);
+            check(!(await minimaxOffered()) && await evaluate('document.getElementById("ng-defender-type").value') === 'mcts' &&
+                await evaluate('document.getElementById("ng-eval-mode").value') === 'nn-mcts', `for ${other}, NN + MCTS replaces it`);
+        }
+        await setSelect('ng-defender-type', 'human');
         await setSelect('ng-variant', '7');
+        check(await evaluate('document.getElementById("ng-ruleset").value') === 'brandubh_2_5w', 'going back to the 7x7 board chooses Brandubh 2.5W again');
+        // The moves below are played under Brandubh 2, where the attackers start
+        await setSelect('ng-ruleset', 'brandubh_2');
         await click('#ng-start');
         await waitFor('app.started && app.rules.name === "brandubh_2"', 'the Brandubh 2 game');
         check(!(await menuOpen()) && await evaluate('app.cells.length') === 49,
@@ -270,18 +286,65 @@ async function main() {
         await idle();
         check(await evaluate('app.game.moveCount') === 3 && await evaluate('app.lastMove') === ((21 << 8) | 14), 'a second click moves it');
 
-        // --- Minimax (7x7 only) as the defender; undo ---
-        await setSelect('eval-mode-select', 'heuristic');
-        await setRange('defender-minimax-difficulty', 2);
-        await setSelect('defender-type', 'minimax');
-        await waitFor('app.game.moveCount === 4 && !app.animating', 'Minimax to move', 60000);
-        check(true, 'Minimax plays as defender (its moves are checked against these rules)');
-        await setSelect('defender-type', 'human');
-        await setSelect('eval-mode-select', 'nn-mcts');
         await click('#undo-btn');
         await idle();
-        check(await evaluate('app.game.moveCount') === 3, 'undo takes back a move');
+        check(await evaluate('app.game.moveCount') === 2, 'undo takes back a move');
         await screenshot('brandubh_2.png');
+
+        // --- Minimax on each board size, as both players and on the eval bar ---
+        const minimaxWorkers = () => evaluate('Object.keys(minimax).sort().join()');
+        for (const [size, rules] of [[7, 'brandubh_2_5w'], [9, 'sami_tablut'], [11, 'copenhagen']]) {
+            await click('#menu-btn');
+            await setSelect('ng-variant', size);
+            await setSelect('ng-ruleset', rules);
+            await setSelect('ng-attacker-type', 'minimax');
+            await setSelect('ng-defender-type', 'minimax');
+            await setRange('ng-attacker-positions', 6);  // 100,000
+            await setRange('ng-defender-positions', 0);  // 100
+            await setSelect('ng-eval-mode', 'minimax');
+            await screenshot(`minimax_menu_${size}.png`);
+            await click('#ng-start');
+            await waitFor(`app.rules.name === "${rules}" && app.modelState === "ready"`, `the ${rules} game`, 60000);
+            check(await evaluate('document.getElementById("attacker-minimax-value").textContent') === '100K' &&
+                await evaluate('document.getElementById("defender-minimax-value").textContent') === '100', 'the menus below the board show its strength');
+            await waitFor('app.game.moveCount >= 8 && !app.animating || app.game.gameOver', '8 Minimax moves', 60000);
+            check(await evaluate('app.history.every((entry, i) => entry.game.isLegalMove(i + 1 < app.history.length ? app.history[i + 1].lastMove : app.lastMove))'),
+                `Minimax plays both sides of ${rules} with legal moves`);
+            await setSelect('attacker-type', 'human');
+            await setSelect('defender-type', 'human');
+            await idle();
+            if (await evaluate('app.game.gameOver')) await click('#undo-btn');
+            await waitFor('/^Minimax, depth \\d+$/.test(document.getElementById("eval-detail").textContent)', 'the Minimax evaluation');
+            console.log(`     evaluation: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
+            check((await minimaxWorkers()) === 'attacker,defender,evalBar', 'each player and the eval bar has its own worker');
+            await screenshot(`minimax_${size}.png`);
+        }
+        // A long search ends at once when the position changes, and its move is not played
+        await evaluate('for (const side of SIDES) app.players[side].minimaxLevel = 10');
+        const longSearch = 'minimax[currentSide()] && minimax[currentSide()].busy';
+        const before = await evaluate('app.game.moveCount');
+        await setSelect(`${await evaluate('currentSide()')}-type`, 'minimax');
+        await waitFor(longSearch, 'the long search to start');
+        await setSelect(`${await evaluate('currentSide()')}-type`, 'human');
+        check(!(await evaluate(`Boolean(${longSearch})`)), 'a long search stops when a human takes over');
+        await sleep(1500);
+        check(await evaluate('app.game.moveCount') === before && await evaluate('app.history.length') === before, 'and does not play its move');
+        // Without a network, Minimax stands in for the NN + MCTS player
+        await evaluate('app.modelState = "error"; for (const side of SIDES) app.players[side].minimaxLevel = 3');
+        await setSelect(`${await evaluate('currentSide()')}-type`, 'mcts');
+        await waitFor(`app.game.moveCount === ${before + 1} && !app.animating`, 'Minimax to stand in');
+        check((await evaluate('document.getElementById("status-line").textContent')).includes('Minimax instead'), 'Minimax stands in when the network is missing');
+        await evaluate('app.modelState = "ready"');
+        // A proven win is shown in moves, from the attackers' side
+        await evaluate('app.game.currentPlayer === 0 ? showMinimaxResult({ score: 29993, winChance: 1, depth: 9 }) : showMinimaxResult({ score: -29993, winChance: 0, depth: 9 })');
+        check(await evaluate('document.getElementById("eval-value").textContent') === 'attackers win in 7', 'the eval bar shows a proven win in moves');
+        await setSelect('attacker-type', 'human');
+        await setSelect('defender-type', 'human');
+        await setSelect('eval-mode-select', 'nn-mcts');
+        await click('#menu-btn');
+        await setSelect('ng-variant', '7');
+        await click('#ng-start');
+        check(await minimaxWorkers() === '', 'a new game ends the Minimax workers of the last one');
 
         // --- Sami Tablut (9x9): defenders first, the king escapes to the edge ---
         await click('#menu-btn');

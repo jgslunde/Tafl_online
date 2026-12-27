@@ -16,7 +16,7 @@ http://localhost:8000). It does not work from `file://`, because it uses a Web W
 | `network.js` | Runs an ONNX model, building its input from the model's `.json` description. Of its four outputs the search uses the policy and the value; the ending probabilities and the moves left show in a card on the eval bar. |
 | `searchWorker.js`, `searchClient.js` | The network and the search run in a Web Worker, which keeps the last search's tree for the next search; the client wraps the worker in promises. |
 | `script.js`, `index.html`, `styles.css` | The page: board, input, game set-up, AI players (a move that wins at once is played without a search), eval bar, move suggestions. |
-| `Cpp_ai.js`, `Cpp_ai.wasm` | The Minimax AI (C++), which knows only 7×7 boards and the old Brandubh rules; its moves are checked against the engine. |
+| `engine/` | The Minimax AI: an alpha-beta search with a small network, in C++ compiled to WebAssembly, and the Web Worker that runs it. It is a copy of a build made in another repository, see "Updating Minimax". |
 | `models.json` | The models the page offers, and the default model for each rule set. |
 
 A network only knows the game as the Python engine plays it, so the rules, input planes and
@@ -42,6 +42,20 @@ Deprecated models are skipped: those trained before the named rule sets (descrip
 `ruleset` key), whose rules the engine cannot play, and those without the ending and moves-left
 outputs (descriptions without an `ending` key). A model can play any rule set of its board size; when the rules
 differ from its training rules, the page warns.
+
+## Updating Minimax
+
+Do not edit the files in `engine/`. They are made in the `tafl_stockfish` repository; run `make wasm`
+there and copy its folder `web/build/` over `engine/`.
+
+Minimax has a network for one rule set of each board size: `brandubh_2_5w`, `sami_tablut` and
+`copenhagen`. It could play the others too, but much weaker, so the page offers it for these three only.
+When a network for another rule set replaces one of them, change `MINIMAX_RULESETS` in `script.js`.
+
+Its strength is the number of positions it visits per move (`MINIMAX_POSITIONS` in `script.js`), so it
+plays equally well on slow and fast devices. The attackers, the defenders and the eval bar each have
+their own worker, because a weak player would otherwise find the results of a deeper search in the
+engine's memory.
 
 ## Tests
 
