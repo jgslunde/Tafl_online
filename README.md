@@ -46,7 +46,9 @@ differ from its training rules, the page warns.
 ## Updating Minimax
 
 Do not edit the files in `engine/`. They are made in the `tafl_stockfish` repository; run `make wasm`
-there and copy its folder `web/build/` over `engine/`.
+there and copy its folder `web/build/` over `engine/`. Always copy all files: a program and a network
+of different versions do not fit together. GitHub Pages lets browsers keep files for 10 minutes, so
+for that long after an update, Minimax can fail for a visitor whose browser has a mix of both.
 
 Minimax has a network for one rule set of each board size: `brandubh_2_5w`, `sami_tablut` and
 `copenhagen`. It could play the others too, but much weaker, so the page offers it for these three only.

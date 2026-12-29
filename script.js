@@ -48,10 +48,10 @@ const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
 // The rule set of each board size that Minimax has a network for. It is offered for these only:
 // without its network it plays much weaker.
 const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
-// Strength levels of Minimax: the positions it visits per move (the last takes some 2 to 4 s on a
+// Strength levels of Minimax: the positions it visits per move (the last takes some 3 to 7 s on a
 // desktop computer). The eval bar's search visits MINIMAX_EVAL_POSITIONS.
 const MINIMAX_POSITIONS = [100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000, 3000000, 10000000];
-const MINIMAX_EVAL_POSITIONS = 1000000;
+const MINIMAX_EVAL_POSITIONS = 500000;
 const SLIDE_MS = 400;
 const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
@@ -79,8 +79,8 @@ const app = {
     searchParams: modelSearchSettings(null),
     players: {
         // minimaxLevel is an index into MINIMAX_POSITIONS
-        attacker: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 5 },
-        defender: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 5 },
+        attacker: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 4 },
+        defender: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 4 },
     },
     evalMode: 'nn-mcts',
     policyMode: 'off',
@@ -366,7 +366,7 @@ function setUpBoard(rules) {
     app.epoch++;
     app.animating = false;
     removeFloatingPieces();
-    stopMinimax(true);
+    stopMinimax(rules.name !== app.rules.name);  // no other rules of this board size have a Minimax
     app.rules = Tafl.normalizeRules(rules);
     app.size = app.rules.board_size;
     app.game = new TaflGame(app.rules);
@@ -868,10 +868,11 @@ function showSearchStats(stats, suffix = '') {
 
 /** Evaluate the current position with a Minimax search, for the eval bar. */
 async function minimaxEval() {
-    setEval(null, 'searching…');
+    const user = minimaxSearchesNow() ? currentSide() : 'evalBar';
+    setEval(null, minimax[user] && minimax[user].ready ? 'searching…' : 'loading Minimax…');
     // A search of this position that is already running shows its result when it is done: that of
     // the AI to move, or an earlier one for the eval bar
-    if (minimaxSearchesNow() || (minimax.evalBar && minimax.evalBar.busy)) return;
+    if (user !== 'evalBar' || (minimax.evalBar && minimax.evalBar.busy)) return;
     const token = app.token;
     try {
         const result = await runMinimax('evalBar', MINIMAX_EVAL_POSITIONS);
@@ -1040,37 +1041,53 @@ function renderSuggestions() {
 // Minimax AI (C++/WebAssembly, the folder engine/)
 // ----------------------------------------------------------------------------------------------
 
-// The workers that run Minimax: {worker, busy} for 'attacker', 'defender' and 'evalBar'. A worker
-// remembers what it found out earlier in the game. Each user has its own, because a weak player
-// would otherwise find the good moves of a deeper search in that memory (about 70 MB each).
+// The workers that run Minimax: {worker, ready, busy} for 'attacker', 'defender' and 'evalBar'. A
+// worker is ready when it has loaded the engine and its network (up to 13 MB), and busy while it
+// searches. It remembers what it found out earlier in the game. Each user has its own, because a weak
+// player would otherwise find the good moves of a deeper search in that memory (70 to 90 MB each).
 const minimax = {};
 
 /**
  * Search the current position with Minimax for one of its users, visiting this many positions.
  * Resolves with {move, score, winChance, depth, ...} (see `search` in engine/tafl_engine.js), or
- * never, if stopMinimax ends the search.
+ * never, if the position changes before the search is done.
  */
 function runMinimax(user, positions) {
     return new Promise((resolve, reject) => {
-        minimax[user] = minimax[user] || { worker: new Worker('engine/engine_worker.js') };
-        const { worker } = minimax[user];
+        const token = app.token;
+        const moves = [...app.history.map(entry => entry.lastMove), app.lastMove].filter(move => move !== null);
+        const game = { size: app.size, rules: app.rules.name };
+        if (!minimax[user]) {
+            minimax[user] = { worker: new Worker('engine/engine_worker.js'), ready: false, busy: false };
+            // Searching a single position makes the worker load. The real search is sent after that,
+            // so a change of position before it needs no new worker, which would download it all again
+            minimax[user].worker.postMessage({ ...game, moves: [], nodes: 1 });
+        }
+        const search = minimax[user];
+        const start = () => {
+            search.worker.postMessage({ ...game, moves, nodes: positions });
+            search.busy = true;
+        };
         const fail = (message) => {
-            worker.terminate();
+            search.worker.terminate();
             delete minimax[user];  // the next search tries again with a new worker
             reject(new Error(message));
         };
-        worker.onerror = (event) => fail(event.message || 'The Minimax worker failed to start');
-        worker.onmessage = ({ data }) => {
+        search.worker.onerror = (event) => fail(event.message || 'The Minimax worker failed to start');
+        search.worker.onmessage = ({ data }) => {
             if (data.error) {
                 fail(data.error);
-                return;
+            } else if (search.busy) {
+                search.busy = false;
+                resolve(data.result);
+            } else {
+                search.ready = true;
+                if (token !== app.token) return;
+                if (app.evalMode === 'minimax') setEval(null, 'searching…');
+                start();
             }
-            minimax[user].busy = false;
-            resolve(data.result);
         };
-        const moves = [...app.history.map(entry => entry.lastMove), app.lastMove].filter(move => move !== null);
-        worker.postMessage({ size: app.size, rules: app.rules.name, moves, nodes: positions });
-        minimax[user].busy = true;
+        if (search.ready) start();
     });
 }
 
@@ -1110,7 +1127,10 @@ function setThinking(on) {
     if (!on) return;
     const i = app.game.currentPlayer;
     let dots = 0;
-    const draw = () => setSideLabel(i, `AI${'.'.repeat(1 + (dots++ % 3))}`);
+    const draw = () => {
+        const search = minimax[SIDES[i]];
+        setSideLabel(i, `${search && !search.ready ? 'Loading' : 'AI'}${'.'.repeat(1 + (dots++ % 3))}`);
+    };
     draw();
     thinkingTimer = setInterval(draw, 400);
 }

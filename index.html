@@ -118,8 +118,8 @@
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                         <div id="ng-attacker-minimax" class="difficulty hidden">
-                            <label for="ng-attacker-positions">Positions: <span id="ng-attacker-positions-value">30K</span></label>
-                            <input type="range" id="ng-attacker-positions" min="0" max="10" step="1" value="5">
+                            <label for="ng-attacker-positions">Positions: <span id="ng-attacker-positions-value">10K</span></label>
+                            <input type="range" id="ng-attacker-positions" min="0" max="10" step="1" value="4">
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                     </div>
@@ -137,8 +137,8 @@
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                         <div id="ng-defender-minimax" class="difficulty hidden">
-                            <label for="ng-defender-positions">Positions: <span id="ng-defender-positions-value">30K</span></label>
-                            <input type="range" id="ng-defender-positions" min="0" max="10" step="1" value="5">
+                            <label for="ng-defender-positions">Positions: <span id="ng-defender-positions-value">10K</span></label>
+                            <input type="range" id="ng-defender-positions" min="0" max="10" step="1" value="4">
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                     </div>
@@ -238,8 +238,8 @@
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
                 <div id="attacker-minimax-difficulty-container" class="difficulty hidden">
-                    <label for="attacker-minimax-difficulty">Positions: <span id="attacker-minimax-value">30K</span></label>
-                    <input type="range" id="attacker-minimax-difficulty" min="0" max="10" step="1" value="5">
+                    <label for="attacker-minimax-difficulty">Positions: <span id="attacker-minimax-value">10K</span></label>
+                    <input type="range" id="attacker-minimax-difficulty" min="0" max="10" step="1" value="4">
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
             </div>
@@ -262,8 +262,8 @@
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
                 <div id="defender-minimax-difficulty-container" class="difficulty hidden">
-                    <label for="defender-minimax-difficulty">Positions: <span id="defender-minimax-value">30K</span></label>
-                    <input type="range" id="defender-minimax-difficulty" min="0" max="10" step="1" value="5">
+                    <label for="defender-minimax-difficulty">Positions: <span id="defender-minimax-value">10K</span></label>
+                    <input type="range" id="defender-minimax-difficulty" min="0" max="10" step="1" value="4">
                     <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                 </div>
             </div>
@@ -272,7 +272,7 @@
                 <div class="config-label">
                     Eval bar
                     <span class="tooltip-icon">?
-                        <span class="tooltip-text">Position evaluation. "NN" is the network's own judgement, "NN + MCTS" the result of a tree search. "Minimax" is the result of a Minimax search of a million positions (only for the rules Minimax plays).</span>
+                        <span class="tooltip-text">Position evaluation. "NN" is the network's own judgement, "NN + MCTS" the result of a tree search. "Minimax" is the result of a Minimax search of 500,000 positions (only for the rules Minimax plays).</span>
                     </span>
                 </div>
                 <select id="eval-mode-select">

@@ -29,8 +29,15 @@ const TYPES = {
     '.onnx': 'application/octet-stream', '.wasm': 'application/wasm', '.png': 'image/png', '.ico': 'image/x-icon',
 };
 
+// The Minimax networks: how long the server waits before it sends one, and how many were asked for
+const networks = { delay: 0, requests: 0 };
+
 function serve() {
-    const server = http.createServer((req, res) => {
+    const server = http.createServer(async (req, res) => {
+        if (req.url.endsWith('.bin')) {
+            networks.requests++;
+            await sleep(networks.delay);
+        }
         const file = path.join(REPO, decodeURIComponent(new URL(req.url, 'http://x').pathname));
         if (!file.startsWith(REPO) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) {
             res.writeHead(404);
@@ -202,6 +209,8 @@ async function main() {
         check(await offered('ng-defender-type', 'mcts') && await minimaxOffered() &&
             await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_5w_line_200',
             'it offers both AIs, with the Brandubh 2.5W network');
+        check(await evaluate('document.getElementById("ng-attacker-positions-value").textContent') === '10K' &&
+            await evaluate('document.getElementById("ng-defender-positions-value").textContent') === '10K', 'Minimax starts at 10,000 positions');
         await setSelect('ng-ruleset', 'brandubh_2');
         check(await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_baseline_400', 'choosing Brandubh 2 chooses its network');
         check(!(await minimaxOffered()) && (await evaluate('document.querySelector("#ng-defender-type option[value=minimax]").textContent')).includes('Brandubh 2.5W only'),
@@ -344,7 +353,24 @@ async function main() {
         await click('#menu-btn');
         await setSelect('ng-variant', '7');
         await click('#ng-start');
-        check(await minimaxWorkers() === '', 'a new game ends the Minimax workers of the last one');
+        check(await minimaxWorkers() === '', 'a game with other rules ends the Minimax workers of the last one');
+        // A slow download: the page says so, and neither a restart nor a change of position starts it again
+        networks.delay = 3000;
+        networks.requests = 0;
+        await setSelect('eval-mode-select', 'minimax');
+        await waitFor('document.getElementById("eval-detail").textContent === "loading Minimax…"', 'the loading message on the eval bar', 2000);
+        await click('#restart-btn');
+        await setSelect('attacker-type', 'minimax');
+        await evaluate('playMove(app.game.legalMoves()[0], { slide: false })');  // the defenders start
+        await waitFor('document.getElementById("attacker-label").innerText.includes("Loading")', 'the loading message of the attackers', 2000);
+        await screenshot('minimax_loading.png');
+        await evaluate('onPositionChanged()');
+        await waitFor('app.game.moveCount === 2 && !app.animating', 'the first Minimax move', 15000);
+        await waitFor('/^Minimax, depth/.test(document.getElementById("eval-detail").textContent)', 'the Minimax evaluation');
+        check(networks.requests === 2, `the attackers and the eval bar each load Minimax once (${networks.requests} downloads)`);
+        networks.delay = 0;
+        await setSelect('attacker-type', 'human');
+        await setSelect('eval-mode-select', 'nn-mcts');
 
         // --- Sami Tablut (9x9): defenders first, the king escapes to the edge ---
         await click('#menu-btn');
