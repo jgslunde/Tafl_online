@@ -178,9 +178,8 @@ const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
 // without its network it plays much weaker.
 const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
 // Strength levels of Minimax: the positions it visits per move (the last takes some 3 to 7 s on a
-// desktop computer). The eval bar's search visits MINIMAX_EVAL_POSITIONS.
+// desktop computer)
 const MINIMAX_POSITIONS = [100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000, 3000000, 10000000];
-const MINIMAX_EVAL_POSITIONS = 500000;
 const SLIDE_MS = 400;
 const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
@@ -211,8 +210,8 @@ const app = {
         attacker: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 4 },
         defender: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 4 },
     },
-    evalMode: 'nn-mcts',
-    policyMode: 'off',
+    evalBar: true,        // on or off
+    suggestions: false,   // on or off
     temperature: 0.4,
     analysisSimsBySize: { ...DEFAULT_SIMS },
     continuous: false,
@@ -427,7 +426,7 @@ function defaultModelFor(rules) {
 }
 
 function modelNote(model) {
-    if (!model) return 'No network model exists for this board size yet; the "NN + MCTS" AI is not available.';
+    if (!model) return 'No network model exists for this board size yet; the MCTS AI is not available.';
     const d = model.desc;
     const s = modelSearchSettings(d);
     const parts = [
@@ -512,7 +511,8 @@ function setUpBoard(rules) {
 function newGame(rules, model) {
     setUpBoard(rules);
     document.title = rulesetTitle(app.rules);
-    updatePlayerOptions();
+    // An AI that cannot play these rules has been replaced (updatePlayerChoice)
+    for (const side of SIDES) app.players[side].type = chosenPlayer(`game-${side}`);
     updateHelp();
     // A model that failed to load gets another try with every new game
     if (model !== app.model || app.modelState === 'error') selectModel(model);
@@ -570,7 +570,6 @@ async function runAI(token) {
         try {
             const result = await runMinimax(currentSide(), MINIMAX_POSITIONS[config.minimaxLevel]);
             if (token !== app.token) return;
-            showMinimaxResult(result);
             move = result.move;
         } catch (error) {
             console.error('[AI] Minimax failed:', error);
@@ -907,50 +906,44 @@ function removeFloatingPieces() {
 // ----------------------------------------------------------------------------------------------
 
 /**
- * Start what the eval bar and the suggestions need for the current position. When the NN + MCTS
- * AI is to move (aiSearches), its own search feeds them, so no separate search is started.
+ * Start what the eval bar and the suggestions need for the current position: an MCTS search, and a
+ * network call for the outlook. When the MCTS AI is to move (aiSearches), its own search feeds them.
  */
 function startAnalysis(token, aiSearches) {
-    const g = app.game;
-    // One network call for the network's evaluation or suggestions, and for the outlook on the eval bar
-    const wantNN = app.evalMode !== 'off' || app.policyMode === 'nn';
-    const wantMCTS = !aiSearches && (app.evalMode === 'nn-mcts' || app.policyMode === 'nn-mcts');
-    if (app.evalMode === 'minimax') minimaxEval();
-    const needsModel = wantNN || wantMCTS || (aiSearches && app.evalMode === 'nn-mcts');
+    if (!app.evalBar && !app.suggestions) return;
     if (app.modelState !== 'ready') {
-        if (needsModel && (app.evalMode === 'nn' || app.evalMode === 'nn-mcts')) {
-            setEval(null, app.modelState === 'loading' ? 'loading the model…' : 'no network for this board');
-        }
+        if (app.evalBar) setEval(null, app.modelState === 'loading' ? 'loading the model…' : 'no network for this board');
         return;
     }
-    if (wantNN) {
-        const job = client.evaluate(g);
-        app.analysisJobs.push(job.id);
-        job.promise.then((res) => {
-            if (token !== app.token || res.cancelled) return;
-            app.analysis.nn = res.result;
-            if (app.evalMode === 'nn') setEval(toAttackerView(res.result.value), 'network');
-            if (app.policyMode === 'nn') renderSuggestions();
-            showOutlook();
-        }).catch(error => console.error('[Analysis] Network evaluation failed:', error));
-    }
-    if (wantMCTS) {
-        if (app.evalMode === 'nn-mcts') setEval(null, 'searching…');
-        const params = {
-            ...app.searchParams,
-            sims: app.continuous ? 0 : app.analysisSimsBySize[app.size],
-            maxSims: MAX_ANALYSIS_SIMS[app.size],
-            progressMs: 250,
-        };
-        const job = client.search(g, params, (stats) => {
-            if (token === app.token && app.analysisJobs.includes(job.id)) showSearchStats(stats);
-        });
-        app.analysisJobs.push(job.id);
-        job.promise.then((res) => {
-            if (token !== app.token || res.cancelled || !app.analysisJobs.includes(job.id)) return;
-            showSearchStats(res.stats, res.limitReached ? ' (limit)' : '');
-        }).catch(error => console.error('[Analysis] Search failed:', error));
-    }
+    if (app.evalBar) startOutlook();
+    if (aiSearches) return;
+    if (app.evalBar) setEval(null, 'searching…');
+    const params = {
+        ...app.searchParams,
+        sims: app.continuous ? 0 : app.analysisSimsBySize[app.size],
+        maxSims: MAX_ANALYSIS_SIMS[app.size],
+        progressMs: 250,
+    };
+    const job = client.search(app.game, params, (stats) => {
+        if (token === app.token && app.analysisJobs.includes(job.id)) showSearchStats(stats);
+    });
+    app.analysisJobs.push(job.id);
+    job.promise.then((res) => {
+        if (token !== app.token || res.cancelled || !app.analysisJobs.includes(job.id)) return;
+        showSearchStats(res.stats, res.limitReached ? ' (limit)' : '');
+    }).catch(error => console.error('[Analysis] Search failed:', error));
+}
+
+/** Ask the network for its outlook on the current position. */
+function startOutlook() {
+    const token = app.token;
+    const job = client.evaluate(app.game);
+    app.analysisJobs.push(job.id);
+    job.promise.then((res) => {
+        if (token !== app.token || res.cancelled) return;
+        app.analysis.nn = res.result;
+        showOutlook();
+    }).catch(error => console.error('[Analysis] Network evaluation failed:', error));
 }
 
 /** Restart the analysis after a display setting changed, without disturbing a thinking AI. */
@@ -958,11 +951,10 @@ function refreshAnalysis() {
     updateEvalVisibility();
     if (app.paused || app.animating || app.game.gameOver) return;
     if (aiSearchesNow()) {
-        if (app.evalMode === 'nn-mcts') {
-            if (app.analysis.stats) showSearchStats(app.analysis.stats);
-            else setEval(null, 'searching…');
-        }
-        startAnalysisExtras();
+        if (app.evalBar && app.analysis.stats) showSearchStats(app.analysis.stats);
+        else if (app.evalBar) setEval(null, 'searching…');
+        if (app.evalBar && app.analysis.nn) showOutlook();
+        else if (app.evalBar) startOutlook();
         renderSuggestions();
         return;
     }
@@ -974,65 +966,16 @@ function refreshAnalysis() {
     startAnalysis(app.token, false);
 }
 
-/** On an AI's turn: the evaluation of the network or Minimax, if the eval bar or suggestions show one. */
-function startAnalysisExtras() {
-    const token = app.token;
-    if (app.evalMode === 'minimax') minimaxEval();
-    if (app.evalMode === 'off' && app.policyMode !== 'nn') return;
-    const show = (result) => {
-        if (app.evalMode === 'nn') setEval(toAttackerView(result.value), 'network');
-        if (app.policyMode === 'nn') renderSuggestions();
-        showOutlook();
-    };
-    if (app.analysis.nn) {
-        show(app.analysis.nn);
-    } else if (app.modelState === 'ready') {
-        const job = client.evaluate(app.game);
-        app.analysisJobs.push(job.id);
-        job.promise.then((res) => {
-            if (token !== app.token || res.cancelled) return;
-            app.analysis.nn = res.result;
-            show(res.result);
-        }).catch(error => console.error('[Analysis] Network evaluation failed:', error));
-    }
-}
-
 function showSearchStats(stats, suffix = '') {
     app.analysis.stats = stats;
-    if (app.evalMode === 'nn-mcts') {
+    if (app.evalBar) {
         setEval(toAttackerView(stats.value), `${stats.visits} ${stats.visits === 1 ? 'visit' : 'visits'}${suffix}`);
     }
-    if (app.policyMode === 'nn-mcts') renderSuggestions();
-}
-
-/** Evaluate the current position with a Minimax search, for the eval bar. */
-async function minimaxEval() {
-    const user = minimaxSearchesNow() ? currentSide() : 'evalBar';
-    setEval(null, minimax[user] && minimax[user].ready ? 'searching…' : 'loading Minimax…');
-    // A search of this position that is already running shows its result when it is done: that of
-    // the AI to move, or an earlier one for the eval bar
-    if (user !== 'evalBar' || (minimax.evalBar && minimax.evalBar.busy)) return;
-    const token = app.token;
-    try {
-        const result = await runMinimax('evalBar', MINIMAX_EVAL_POSITIONS);
-        if (token === app.token) showMinimaxResult(result);
-    } catch (error) {
-        console.error('[Analysis] Minimax failed:', error);
-        if (token === app.token && app.evalMode === 'minimax') setEval(null, 'Minimax failed');
-    }
-}
-
-function showMinimaxResult({ score, winChance, depth }) {
-    if (app.evalMode !== 'minimax') return;
-    const value = toAttackerView(2 * winChance - 1);
-    // A score of ±(30000 - n) is a proven win in n moves (the moves of both sides counted)
-    const movesToWin = 30000 - Math.abs(score);
-    const text = movesToWin < 1000 ? `${value > 0 ? 'attackers' : 'defenders'} win in ${movesToWin}` : null;
-    setEval(value, `Minimax, depth ${depth}`, text);
+    renderSuggestions();
 }
 
 function updateEvalVisibility() {
-    $('AI-eval').classList.toggle('hidden', app.evalMode === 'off');
+    $('AI-eval').classList.toggle('hidden', !app.evalBar);
 }
 
 function resetEval() {
@@ -1134,18 +1077,11 @@ function clearSuggestions() {
  */
 function renderSuggestions() {
     clearSuggestions();
-    if (app.policyMode === 'off' || app.game.gameOver) return;
-    let entries;
-    if (app.policyMode === 'nn-mcts') {
-        if (!app.analysis.stats) return;
-        const ch = app.analysis.stats.children;
-        // With 1 simulation no child has been visited yet; show the network priors, as chooseMove does
-        const hasVisits = ch.some(c => c.visits > 0);
-        entries = ch.map(c => ({ move: c.move, weight: hasVisits ? c.visits : c.prior, q: c.q }));
-    } else {
-        if (!app.analysis.nn) return;
-        entries = app.analysis.nn.children.map(c => ({ move: c.move, weight: c.prior, q: null }));
-    }
+    if (!app.suggestions || !app.analysis.stats || app.game.gameOver) return;
+    const ch = app.analysis.stats.children;
+    // With 1 simulation no child has been visited yet; show the network priors, as chooseMove does
+    const hasVisits = ch.some(c => c.visits > 0);
+    const entries = ch.map(c => ({ move: c.move, weight: hasVisits ? c.visits : c.prior, q: c.q }));
     const total = entries.reduce((sum, e) => sum + e.weight, 0);
     if (total <= 0) return;
     const shown = new Map();  // square -> {weight, q}
@@ -1180,7 +1116,7 @@ function renderSuggestions() {
 // Minimax AI (C++/WebAssembly, the folder engine/)
 // ----------------------------------------------------------------------------------------------
 
-// The workers that run Minimax: {worker, ready, busy} for 'attacker', 'defender' and 'evalBar'. A
+// The workers that run Minimax: {worker, ready, busy} for 'attacker' and 'defender'. A
 // worker is ready when it has loaded the engine and its network (up to 13 MB), and busy while it
 // searches. It remembers what it found out earlier in the game. Each user has its own, because a weak
 // player would otherwise find the good moves of a deeper search in that memory (70 to 90 MB each).
@@ -1222,7 +1158,6 @@ function runMinimax(user, positions) {
             } else {
                 search.ready = true;
                 if (token !== app.token) return;
-                if (app.evalMode === 'minimax') setEval(null, 'searching…');
                 start();
             }
         };
@@ -1253,7 +1188,7 @@ function setSideLabel(i, type) {
 
 function updateTurnLabels() {
     SIDES.forEach((side, i) => {
-        setSideLabel(i, app.players[side].type === 'human' ? 'Human' : 'AI');
+        setSideLabel(i, app.players[side].type === 'human' ? 'Human' : 'Machine');
         $(`${side}-label`).classList.toggle('active-player', !app.game.gameOver && app.game.currentPlayer === i);
     });
 }
@@ -1268,7 +1203,7 @@ function setThinking(on) {
     let dots = 0;
     const draw = () => {
         const search = minimax[SIDES[i]];
-        setSideLabel(i, `${search && !search.ready ? 'Loading' : 'AI'}${'.'.repeat(1 + (dots++ % 3))}`);
+        setSideLabel(i, `${search && !search.ready ? 'Loading' : 'Thinking'}${'.'.repeat(1 + (dots++ % 3))}`);
     };
     draw();
     thinkingTimer = setInterval(draw, 400);
@@ -1368,45 +1303,49 @@ function fillModelSelect(select, size, selected) {
     select.value = selected && selected.size === size ? selected.id : models[0].id;
 }
 
-/**
- * Offer in a player menu the AIs that can play these rules (Minimax only with its network, NN + MCTS
- * only with a model for the board size) and select `type` there, or the player that replaces it when
- * it cannot. Returns the selected type.
- */
-function offerPlayerTypes(select, rules, type) {
+// The buttons and sliders of a player: copies of the template player-choice in index.html, for both
+// sides in the main menu (prefix ng-attacker, ng-defender) and in the game (game-attacker, game-defender)
+
+/** A radio button of a player: group 'player' (human, machine) or 'ai' (minimax, mcts). */
+const playerRadio = (prefix, group, value) => document.querySelector(`input[name="${prefix}-${group}"][value="${value}"]`);
+
+/** The player chosen with the buttons: 'human', 'minimax' or 'mcts'. */
+function chosenPlayer(prefix) {
+    if (playerRadio(prefix, 'player', 'human').checked) return 'human';
+    return playerRadio(prefix, 'ai', 'minimax').checked ? 'minimax' : 'mcts';
+}
+
+/** Set the buttons and sliders to a player of app.players, under these rules. */
+function showPlayer(prefix, player, rules) {
+    playerRadio(prefix, 'player', player.type === 'human' ? 'human' : 'machine').checked = true;
+    if (player.type !== 'human') playerRadio(prefix, 'ai', player.type).checked = true;
+    setSimSlider(`${prefix}-sims`, `${prefix}-sims-value`, player.simsBySize[rules.board_size]);
+    setMinimaxSlider(`${prefix}-positions`, `${prefix}-positions-value`, player.minimaxLevel);
+    updatePlayerChoice(prefix, rules);
+}
+
+/** Offer the AIs that can play these rules, and show what belongs to the chosen player. */
+function updatePlayerChoice(prefix, rules) {
+    const hasMinimax = rules.name === MINIMAX_RULESETS[rules.board_size];
     const hasModel = modelsForSize(rules.board_size).length > 0 && client !== null;
-    const mctsOption = select.querySelector('option[value="mcts"]');
-    mctsOption.disabled = !hasModel;
-    mctsOption.textContent = hasModel ? 'AI: NN + MCTS' : 'AI: NN + MCTS (no model)';
-    const hasMinimax = offerMinimax(select, rules, 'AI: Minimax');
-    if (type === 'minimax' && !hasMinimax) type = hasModel ? 'mcts' : 'human';
-    if (type === 'mcts' && !hasModel) type = 'human';
-    select.value = type;
-    return type;
+    playerRadio(prefix, 'ai', 'minimax').disabled = !hasMinimax;
+    playerRadio(prefix, 'ai', 'mcts').disabled = !hasModel;
+    playerRadio(prefix, 'player', 'machine').disabled = !hasMinimax && !hasModel;
+    // The other AI replaces one that cannot play these rules; without any, a human plays
+    if (!hasMinimax && hasModel) playerRadio(prefix, 'ai', 'mcts').checked = true;
+    if (!hasModel && hasMinimax) playerRadio(prefix, 'ai', 'minimax').checked = true;
+    if (!hasMinimax && !hasModel) playerRadio(prefix, 'player', 'human').checked = true;
+    const type = chosenPlayer(prefix);
+    $(`${prefix}-ai`).classList.toggle('hidden', type === 'human');
+    $(`${prefix}-mcts`).classList.toggle('hidden', type !== 'mcts');
+    $(`${prefix}-minimax`).classList.toggle('hidden', type !== 'minimax');
 }
 
-/** Enable a menu's Minimax option if Minimax plays these rules, else say in it which ones it plays. */
-function offerMinimax(select, rules, label) {
-    const name = MINIMAX_RULESETS[rules.board_size];
-    const option = select.querySelector('option[value="minimax"]');
-    option.disabled = rules.name !== name;
-    option.textContent = option.disabled ? `${label} (${RULESET_INFO[name].title} only)` : label;
-    return !option.disabled;
-}
-
-function updatePlayerOptions() {
-    for (const side of SIDES) {
-        app.players[side].type = offerPlayerTypes($(`${side}-type`), app.rules, app.players[side].type);
-        updateDifficultyVisibility(side);
-    }
-    offerMinimax($('eval-mode-select'), app.rules, 'Minimax');
-    $('eval-mode-select').value = app.evalMode;
-}
-
-function updateDifficultyVisibility(side) {
-    const type = app.players[side].type;
-    $(`${side}-mcts-difficulty-container`).classList.toggle('hidden', type !== 'mcts');
-    $(`${side}-minimax-difficulty-container`).classList.toggle('hidden', type !== 'minimax');
+/** Copy the buttons and sliders to a player of app.players. */
+function readPlayer(prefix, player, size) {
+    player.type = chosenPlayer(prefix);
+    player.simsBySize[size] = readSimSlider(`${prefix}-sims`);
+    player.minimaxLevel = Number($(`${prefix}-positions`).value);
 }
 
 function updateSearchControls() {
@@ -1449,15 +1388,6 @@ function drawBoardChoices() {
     }
 }
 
-/** A radio button of the menu's players: group 'player' (human, machine) or 'ai' (minimax, mcts). */
-const playerRadio = (side, group, value) => document.querySelector(`input[name="ng-${side}-${group}"][value="${value}"]`);
-
-/** The player the menu has chosen for a side: 'human', 'minimax' or 'mcts'. */
-function menuPlayerType(side) {
-    if (playerRadio(side, 'player', 'human').checked) return 'human';
-    return playerRadio(side, 'ai', 'minimax').checked ? 'minimax' : 'mcts';
-}
-
 const menuIsOpen = () => !$('menuText').classList.contains('hidden');
 
 function openMenu() {
@@ -1468,16 +1398,9 @@ function openMenu() {
     }
     document.querySelector(`#ng-size input[value="${app.size}"]`).checked = true;
     newGameForm.rules = app.rules;
-    for (const side of SIDES) {
-        const p = app.players[side];
-        playerRadio(side, 'player', p.type === 'human' ? 'human' : 'machine').checked = true;
-        if (p.type !== 'human') playerRadio(side, 'ai', p.type).checked = true;
-        setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, p.simsBySize[app.size]);
-        setMinimaxSlider(`ng-${side}-positions`, `ng-${side}-positions-value`, p.minimaxLevel);
-    }
-    $('ng-eval').checked = app.evalMode !== 'off';
-    $('ng-suggestions').checked = app.policyMode !== 'off';
-    updateMenuOptions();
+    for (const side of SIDES) showPlayer(`ng-${side}`, app.players[side], app.rules);
+    $('ng-eval').checked = app.evalBar;
+    $('ng-suggestions').checked = app.suggestions;
     updateMenuNotes();
     // Before the first game there is nothing to go back to
     $('menu-close').classList.toggle('hidden', !app.started);
@@ -1495,51 +1418,10 @@ function closeMenu() {
     onPositionChanged();
 }
 
-/** The players the menu offers for its rule set; keeps what is chosen where it can. */
-function updateMenuOptions() {
-    const rules = newGameForm.rules;
-    const hasMinimax = rules.name === MINIMAX_RULESETS[rules.board_size];
-    const hasModel = modelsForSize(rules.board_size).length > 0 && client !== null;
-    for (const side of SIDES) {
-        const minimax = playerRadio(side, 'ai', 'minimax');
-        const mcts = playerRadio(side, 'ai', 'mcts');
-        minimax.disabled = !hasMinimax;
-        mcts.disabled = !hasModel;
-        $(`ng-${side}-minimax-info`).textContent = 'A Minimax alpha-beta pruning engine, inspired by the chess engine Stockfish. ' +
-            'It judges positions with a small and fast neural network, allowing it to look many moves ahead. ' +
-            "Minimax is a more rigid algorithm, that tries to find a move that cannot be refuted by the opponent, " +
-            "assuming 'perfect' play. Its pruning algorithm discards refuted lines as early as possible.";
-        $(`ng-${side}-mcts-info`).textContent = 'A Monte Carlo Tree Search (MCTS) engine, inspired by AlphaZero, ' +
-            'and trained on millions of games played against itself. ' +
-            'A large neural network both decides what moves look promising to explore next, and judges the outcomes. ' +
-            "It employs a far more expensive neural network than the Minimax engine. " +
-            "It can therefore only evaluate some thousands of new positions per second, " +
-            "relying instead on the positions it chooses to explore being the more critical ones. " +
-            "Unlike Minimax, which disregards a move from a single refutation far into the future, " +
-            "MCTS tries out moves in a more dynamic fashion, and picks the one that looked best 'on average'. " +
-            "This is closer to how a human would play a game than Minimax.";
-        // The other AI replaces one that cannot play these rules; without any, a human plays
-        if (!hasMinimax && hasModel) mcts.checked = true;
-        if (!hasModel && hasMinimax) minimax.checked = true;
-        playerRadio(side, 'player', 'machine').disabled = !hasMinimax && !hasModel;
-        if (!hasMinimax && !hasModel) playerRadio(side, 'player', 'human').checked = true;
-        const type = menuPlayerType(side);
-        $(`ng-${side}-ai`).classList.toggle('hidden', type === 'human');
-        $(`ng-${side}-mcts`).classList.toggle('hidden', type !== 'mcts');
-        $(`ng-${side}-minimax`).classList.toggle('hidden', type !== 'minimax');
-    }
-}
-
 function startGameFromMenu() {
-    for (const side of SIDES) {
-        const p = app.players[side];
-        p.type = menuPlayerType(side);
-        p.simsBySize[newGameForm.rules.board_size] = readSimSlider(`ng-${side}-sims`);
-        p.minimaxLevel = Number($(`ng-${side}-positions`).value);
-    }
-    // The menu only turns them on and off. MCTS scores every move and knows all rule sets; one search feeds both
-    app.evalMode = $('ng-eval').checked ? 'nn-mcts' : 'off';
-    app.policyMode = $('ng-suggestions').checked ? 'nn-mcts' : 'off';
+    for (const side of SIDES) readPlayer(`ng-${side}`, app.players[side], newGameForm.rules.board_size);
+    app.evalBar = $('ng-eval').checked;
+    app.suggestions = $('ng-suggestions').checked;
     $('menuText').classList.add('hidden');
     app.started = true;
     app.paused = false;
@@ -1580,7 +1462,7 @@ function openRulesScreen() {
 /** Set the menu to these rules. */
 function chooseMenuRules(rules) {
     newGameForm.rules = rules;
-    updateMenuOptions();
+    for (const side of SIDES) updatePlayerChoice(`ng-${side}`, rules);
     updateMenuNotes();
 }
 
@@ -1598,14 +1480,13 @@ function updateMenuNotes() {
     warning.classList.toggle('hidden', warning.textContent === '');
 }
 
-// On phones the player and analysis menus move into the Settings panel, so the board, the players
-// and one row of buttons fit on the screen. The same elements move, so their handlers stay.
-const phoneLayout = window.matchMedia('(max-width: 768px)');
+// On phones the analysis menus move into the Settings panel, so the board, the players and one row of
+// buttons fit on the screen. The same elements move, so their handlers stay.
+const phoneLayout = window.matchMedia('(max-width: 768px), (max-aspect-ratio: 21/20)');  // as in styles.css
 
 function placePlayOptions() {
-    const options = $('play-options');
-    if (phoneLayout.matches) $('settings-play-slot').appendChild(options);
-    else $('buttons-container').insertBefore(options, $('help-container'));
+    if (phoneLayout.matches) $('settings-play-slot').appendChild($('play-options'));
+    else $('buttons-container').insertBefore($('play-options'), $('help-container'));
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -1626,8 +1507,8 @@ function savePrefs() {
             ruleset: app.rules.name,
             modelBySize: app.modelBySize,
             players: app.players,
-            evalMode: app.evalMode,
-            policyMode: app.policyMode,
+            evalBar: app.evalBar,
+            suggestions: app.suggestions,
             temperature: app.temperature,
             analysisSimsBySize: app.analysisSimsBySize,
             continuous: app.continuous,
@@ -1652,8 +1533,8 @@ function applyPrefs(prefs) {
         readSims(app.players[side].simsBySize, p.simsBySize);
         if (MINIMAX_POSITIONS[p.minimaxLevel]) app.players[side].minimaxLevel = p.minimaxLevel;
     }
-    if (['off', 'minimax', 'nn', 'nn-mcts'].includes(prefs.evalMode)) app.evalMode = prefs.evalMode;
-    if (['off', 'nn', 'nn-mcts'].includes(prefs.policyMode)) app.policyMode = prefs.policyMode;
+    if (typeof prefs.evalBar === 'boolean') app.evalBar = prefs.evalBar;
+    if (typeof prefs.suggestions === 'boolean') app.suggestions = prefs.suggestions;
     if (Number.isFinite(prefs.temperature)) app.temperature = prefs.temperature;
     readSims(app.analysisSimsBySize, prefs.analysisSimsBySize);
     app.continuous = Boolean(prefs.continuous);
@@ -1666,18 +1547,12 @@ function applyPrefs(prefs) {
 
 /**
  * Show the players, their strength, the eval bar, the suggestions and the analysis simulations
- * (those of the current board size) in the menus below the board and in the settings.
+ * (those of the current board size) next to and below the board and in the settings.
  */
 function showPlayOptions() {
-    for (const side of SIDES) {
-        const p = app.players[side];
-        $(`${side}-type`).value = p.type;
-        setSimSlider(`${side}-mcts-difficulty`, `${side}-mcts-value`, p.simsBySize[app.size]);
-        setMinimaxSlider(`${side}-minimax-difficulty`, `${side}-minimax-value`, p.minimaxLevel);
-        updateDifficultyVisibility(side);
-    }
-    $('eval-mode-select').value = app.evalMode;
-    $('policy-mode-select').value = app.policyMode;
+    for (const side of SIDES) showPlayer(`game-${side}`, app.players[side], app.rules);
+    $('game-eval').checked = app.evalBar;
+    $('game-suggestions').checked = app.suggestions;
     setSimSlider('mcts-simulations-slider', 'mcts-simulations-value', app.analysisSimsBySize[app.size]);
 }
 
@@ -1696,37 +1571,48 @@ function bindEvents() {
     boardEl.addEventListener('mousedown', (event) => event.preventDefault());
 
     for (const side of SIDES) {
-        $(`${side}-type`).addEventListener('change', (event) => {
-            app.players[side].type = event.target.value;
-            updateDifficultyVisibility(side);
+        for (const prefix of [`ng-${side}`, `game-${side}`]) {
+            $(`${prefix}-sims`).addEventListener('input', () => {
+                setSimSlider(`${prefix}-sims`, `${prefix}-sims-value`, readSimSlider(`${prefix}-sims`));
+            });
+            $(`${prefix}-positions`).addEventListener('input', (event) => {
+                setMinimaxSlider(`${prefix}-positions`, `${prefix}-positions-value`, Number(event.target.value));
+            });
+        }
+        // In the menu the choice counts when the game starts, next to the board at once
+        $(`ng-${side}`).addEventListener('change', () => updatePlayerChoice(`ng-${side}`, newGameForm.rules));
+        $(`game-${side}`).addEventListener('change', (event) => {
+            updatePlayerChoice(`game-${side}`, app.rules);
+            readPlayer(`game-${side}`, app.players[side], app.size);
             savePrefs();
-            onPositionChanged();
+            if (event.target.type === 'radio') onPositionChanged();  // a new strength counts from the next move
         });
-        $(`${side}-mcts-difficulty`).addEventListener('input', () => {
-            const sims = readSimSlider(`${side}-mcts-difficulty`);
-            app.players[side].simsBySize[app.size] = sims;
-            $(`${side}-mcts-difficulty`).setAttribute('aria-valuetext', String(sims));
-            $(`${side}-mcts-value`).textContent = sims;
-            savePrefs();
+    }
+    // Next to the board, boxes show the current player, AI and strength. The other choice or the slider
+    // slides out of its box (styles.css) while the mouse is on it, or after a click until one elsewhere
+    for (const box of document.querySelectorAll('#player-names :is(.choices, .difficulty)')) {
+        box.addEventListener('pointerenter', (event) => box.classList.toggle('hovered', event.pointerType === 'mouse'));
+        box.addEventListener('pointerleave', () => box.classList.remove('hovered'));
+        box.addEventListener('click', (event) => {
+            const onBox = event.target.closest('label:has(input:checked), .difficulty label');
+            if (onBox && !event.target.matches('input, .info-icon')) box.classList.toggle('open');
         });
-        $(`${side}-minimax-difficulty`).addEventListener('input', (event) => {
-            app.players[side].minimaxLevel = Number(event.target.value);
-            setMinimaxSlider(`${side}-minimax-difficulty`, `${side}-minimax-value`, app.players[side].minimaxLevel);
-            savePrefs();
+        box.addEventListener('change', (event) => {
+            if (event.target.type === 'radio') box.classList.remove('hovered', 'open');
         });
     }
 
-    $('eval-mode-select').addEventListener('change', (event) => {
-        app.evalMode = event.target.value;
+    $('game-eval').addEventListener('change', (event) => {
+        app.evalBar = event.target.checked;
         savePrefs();
         resetEval();
         centerEval();
         refreshAnalysis();
     });
-    $('policy-mode-select').addEventListener('change', (event) => {
-        app.policyMode = event.target.value;
+    $('game-suggestions').addEventListener('change', (event) => {
+        app.suggestions = event.target.checked;
         savePrefs();
-        if (app.policyMode === 'off') clearSuggestions();
+        if (!app.suggestions) clearSuggestions();
         refreshAnalysis();
     });
 
@@ -1749,11 +1635,11 @@ function bindEvents() {
     $('AI-eval').addEventListener('click', () => $('AI-eval').classList.toggle('show-outlook'));
     document.addEventListener('pointerdown', (event) => {
         if (!event.target.closest('#AI-eval')) $('AI-eval').classList.remove('show-outlook');
-        for (const icon of document.querySelectorAll('.info-icon.open')) {
-            if (icon !== event.target) icon.classList.remove('open');
+        for (const open of document.querySelectorAll('.open')) {
+            if (!open.contains(event.target)) open.classList.remove('open');
         }
     });
-    // The same for the "i" of Minimax and MCTS in the main menu
+    // The same for the "i" of Minimax and MCTS
     for (const icon of document.querySelectorAll('.info-icon')) {
         icon.addEventListener('click', () => icon.classList.toggle('open'));
     }
@@ -1767,17 +1653,6 @@ function bindEvents() {
         chooseMenuRules(RULESETS[DEFAULT_RULESETS[size]]);
     });
     $('change-rules').addEventListener('click', openRulesScreen);
-    for (const side of SIDES) {
-        $(`ng-${side}`).addEventListener('change', updateMenuOptions);
-        $(`ng-${side}-sims`).addEventListener('input', () => {
-            const sims = readSimSlider(`ng-${side}-sims`);
-            $(`ng-${side}-sims`).setAttribute('aria-valuetext', String(sims));
-            $(`ng-${side}-sims-value`).textContent = sims;
-        });
-        $(`ng-${side}-positions`).addEventListener('input', (event) => {
-            setMinimaxSlider(`ng-${side}-positions`, `ng-${side}-positions-value`, Number(event.target.value));
-        });
-    }
     $('ng-start').addEventListener('click', startGameFromMenu);
     $('menu-back').addEventListener('click', closeMenu);
     $('menu-close').addEventListener('click', closeMenu);
@@ -1835,6 +1710,10 @@ function bindEvents() {
 // ----------------------------------------------------------------------------------------------
 
 async function init() {
+    for (const side of SIDES) {
+        for (const prefix of [`ng-${side}`, `game-${side}`]) $(prefix).innerHTML = $('player-choice').innerHTML.replaceAll('PREFIX', prefix);
+    }
+    for (const key of ['eval', 'suggestions']) $(`game-${key}-info`).textContent = $(`ng-${key}-info`).textContent;
     placePlayOptions();
     phoneLayout.addEventListener('change', placePlayOptions);
     const prefs = loadPrefs();

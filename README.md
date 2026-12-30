@@ -55,9 +55,9 @@ Minimax has a network for one rule set of each board size: `brandubh_2_5w`, `sam
 When a network for another rule set replaces one of them, change `MINIMAX_RULESETS` in `script.js`.
 
 Its strength is the number of positions it visits per move (`MINIMAX_POSITIONS` in `script.js`), so it
-plays equally well on slow and fast devices. The attackers, the defenders and the eval bar each have
-their own worker, because a weak player would otherwise find the results of a deeper search in the
-engine's memory.
+plays equally well on slow and fast devices. The attackers and the defenders each have their
+own worker, because a weak player would otherwise find the results of a deeper search in the engine's
+memory.
 
 ## Tests
 

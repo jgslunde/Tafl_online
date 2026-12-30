@@ -28,7 +28,10 @@
         </div>
 
         <div id="player-names">
-            <div id="defender-label"><span class="side-name">Defender:</span> <span class="side-type">Human</span></div>
+            <div id="defender-side" class="side">
+                <div id="defender-label"><span class="side-name">Defender:</span> <span class="side-type">Human</span></div>
+                <div id="game-defender" role="group" aria-label="Defender"></div>
+            </div>
             <div id="AI-eval" class="hidden">
                 <span class="eval-title">Eval:</span>
                 <span id="eval-value">–</span>
@@ -44,7 +47,10 @@
                     <ol id="outlook-endings"></ol>
                 </div>
             </div>
-            <div id="attacker-label" class="active-player"><span class="side-name">Attacker:</span> <span class="side-type">Human</span></div>
+            <div id="attacker-side" class="side">
+                <div id="attacker-label" class="active-player"><span class="side-name">Attacker:</span> <span class="side-type">Human</span></div>
+                <div id="game-attacker" role="group" aria-label="Attacker"></div>
+            </div>
         </div>
 
         <div id="helpText" class="panel hidden">
@@ -55,7 +61,7 @@
                 <ul id="rules-text"></ul>
                 <div class="panel-title">AIs</div>
                 <p>
-                    "NN + MCTS" is trained by reinforcement learning, as AlphaZero was. A neural network (NN)
+                    "MCTS" is trained by reinforcement learning, as AlphaZero was. A neural network (NN)
                     suggests moves and judges positions, and a Monte Carlo tree search (MCTS) guided by it looks
                     ahead. More simulations make it stronger and slower. A search goes on from the part of the
                     last search that is still useful after the moves since, so the AI sometimes moves at once.
@@ -73,8 +79,7 @@
                     The evaluation is shown from the attackers' side: positive when they are ahead, negative when the
                     defenders are. It is on a chess engine's scale: about +1 is a clear edge, +5 almost a win. It is
                     made from the AI's value, which goes from −1 (the defenders win) to +1 (the attackers win),
-                    with the conversion Leela Chess Zero uses. When Minimax has found a forced win, the eval bar
-                    shows in how many moves, the moves of both sides counted.
+                    with the conversion Leela Chess Zero uses.
                     Move suggestions show each move's share of the search, and its evaluation on the same scale,
                     also from the attackers' side.
                 </p>
@@ -115,88 +120,38 @@
                     <button id="change-rules" class="small-btn">Change rules</button>
                 </div>
                 <div class="menu-grid">
-                    <div id="ng-attacker">
+                    <div>
                         <div class="field">Attackers (black)</div>
-                        <div class="choices" role="radiogroup" aria-label="Attackers (black)">
-                            <label>
-                                <input type="radio" name="ng-attacker-player" value="human" checked>
-                                <svg aria-hidden="true"><use href="#human-icon"></use></svg>
-                                Human
-                            </label>
-                            <label>
-                                <input type="radio" name="ng-attacker-player" value="machine">
-                                <svg aria-hidden="true"><use href="#machine-icon"></use></svg>
-                                Machine
-                            </label>
-                        </div>
-                        <div id="ng-attacker-ai" class="choices ai-choices hidden" role="radiogroup" aria-label="Attackers (black): kind of machine">
-                            <label>
-                                <input type="radio" name="ng-attacker-ai" value="minimax">
-                                Minimax
-                                <button type="button" class="info-icon" aria-label="About Minimax" aria-describedby="ng-attacker-minimax-info">i</button>
-                            </label>
-                            <div id="ng-attacker-minimax-info" class="info-text" role="tooltip"></div>
-                            <label>
-                                <input type="radio" name="ng-attacker-ai" value="mcts" checked>
-                                MCTS
-                                <button type="button" class="info-icon" aria-label="About MCTS" aria-describedby="ng-attacker-mcts-info">i</button>
-                            </label>
-                            <div id="ng-attacker-mcts-info" class="info-text" role="tooltip"></div>
-                        </div>
-                        <div id="ng-attacker-mcts" class="difficulty hidden">
-                            <label for="ng-attacker-sims">Simulations: <span id="ng-attacker-sims-value">300</span></label>
-                            <input type="range" id="ng-attacker-sims" min="0" max="7" step="1" value="5" list="sim-steps">
-                            <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                        </div>
-                        <div id="ng-attacker-minimax" class="difficulty hidden">
-                            <label for="ng-attacker-positions">Positions: <span id="ng-attacker-positions-value">10K</span></label>
-                            <input type="range" id="ng-attacker-positions" min="0" max="10" step="1" value="4">
-                            <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                        </div>
+                        <div id="ng-attacker" role="group" aria-label="Attackers (black)"></div>
                     </div>
-                    <div id="ng-defender">
+                    <div>
                         <div class="field">Defenders (white)</div>
-                        <div class="choices" role="radiogroup" aria-label="Defenders (white)">
-                            <label>
-                                <input type="radio" name="ng-defender-player" value="human" checked>
-                                <svg aria-hidden="true"><use href="#human-icon"></use></svg>
-                                Human
-                            </label>
-                            <label>
-                                <input type="radio" name="ng-defender-player" value="machine">
-                                <svg aria-hidden="true"><use href="#machine-icon"></use></svg>
-                                Machine
-                            </label>
-                        </div>
-                        <div id="ng-defender-ai" class="choices ai-choices hidden" role="radiogroup" aria-label="Defenders (white): kind of machine">
-                            <label>
-                                <input type="radio" name="ng-defender-ai" value="minimax">
-                                Minimax
-                                <button type="button" class="info-icon" aria-label="About Minimax" aria-describedby="ng-defender-minimax-info">i</button>
-                            </label>
-                            <div id="ng-defender-minimax-info" class="info-text" role="tooltip"></div>
-                            <label>
-                                <input type="radio" name="ng-defender-ai" value="mcts" checked>
-                                MCTS
-                                <button type="button" class="info-icon" aria-label="About MCTS" aria-describedby="ng-defender-mcts-info">i</button>
-                            </label>
-                            <div id="ng-defender-mcts-info" class="info-text" role="tooltip"></div>
-                        </div>
-                        <div id="ng-defender-mcts" class="difficulty hidden">
-                            <label for="ng-defender-sims">Simulations: <span id="ng-defender-sims-value">300</span></label>
-                            <input type="range" id="ng-defender-sims" min="0" max="7" step="1" value="5" list="sim-steps">
-                            <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                        </div>
-                        <div id="ng-defender-minimax" class="difficulty hidden">
-                            <label for="ng-defender-positions">Positions: <span id="ng-defender-positions-value">10K</span></label>
-                            <input type="range" id="ng-defender-positions" min="0" max="10" step="1" value="4">
-                            <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                        </div>
+                        <div id="ng-defender" role="group" aria-label="Defenders (white)"></div>
                     </div>
                 </div>
                 <div class="menu-grid">
-                    <label class="switch">Eval bar <input type="checkbox" id="ng-eval" role="switch" checked></label>
-                    <label class="switch">Move suggestions <input type="checkbox" id="ng-suggestions" role="switch"></label>
+                    <div>
+                        <label class="switch" for="ng-eval">
+                            <span>Eval bar <button type="button" class="info-icon" aria-label="About the eval bar" aria-describedby="ng-eval-info">i</button></span>
+                            <input type="checkbox" id="ng-eval" role="switch" checked>
+                        </label>
+                        <div id="ng-eval-info" class="info-text" role="tooltip">
+                            Shows who is ahead in the current position. Positive numbers are good for the
+                            attackers, negative numbers for the defenders. About 1 is a clear edge, and 5
+                            is almost a win.
+                        </div>
+                    </div>
+                    <div>
+                        <label class="switch" for="ng-suggestions">
+                            <span>Move suggestions <button type="button" class="info-icon" aria-label="About the move suggestions" aria-describedby="ng-suggestions-info">i</button></span>
+                            <input type="checkbox" id="ng-suggestions" role="switch">
+                        </label>
+                        <div id="ng-suggestions-info" class="info-text" role="tooltip">
+                            Shows on the board which pieces have good moves. The percentage says how
+                            promising they are, and the number is the evaluation after the best one, as on
+                            the eval bar. Select a piece to see the same for each of its moves.
+                        </div>
+                    </div>
                 </div>
                 <div id="ng-warning" class="warning hidden"></div>
                 <div class="panel-buttons">
@@ -220,7 +175,7 @@
             <div class="panel-content">
                 <button class="close-btn" data-close="settingsText" aria-label="Close">✕</button>
                 <div class="panel-title">Settings</div>
-                <!-- On phones the player and analysis menus (play-options) are moved here -->
+                <!-- On phones the analysis menus are moved here (placePlayOptions in script.js) -->
                 <div id="settings-play-slot"></div>
                 <label class="field">AI model for this board
                     <select id="model-select"></select>
@@ -263,82 +218,21 @@
     </div>
 
     <div id="buttons-container">
+        <!-- The same switches as in the main menu, from where the texts of the "i" are copied (init in script.js) -->
         <div id="play-options">
-            <div class="player-config-container">
-                <div class="config-label">
-                    Attacker
-                    <span class="tooltip-icon">?
-                        <span class="tooltip-text">Who plays the attackers (black). "NN + MCTS" is a neural network with a tree search. "Minimax" works like a chess engine and is stronger at its high settings, but plays only one rule set on each board.</span>
-                    </span>
-                </div>
-                <select id="attacker-type">
-                    <option value="human" selected>Human</option>
-                    <option value="mcts">AI: NN + MCTS</option>
-                    <option value="minimax">AI: Minimax</option>
-                </select>
-                <div id="attacker-mcts-difficulty-container" class="difficulty hidden">
-                    <label for="attacker-mcts-difficulty">Simulations: <span id="attacker-mcts-value">300</span></label>
-                    <input type="range" id="attacker-mcts-difficulty" min="0" max="7" step="1" value="5" list="sim-steps">
-                    <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                </div>
-                <div id="attacker-minimax-difficulty-container" class="difficulty hidden">
-                    <label for="attacker-minimax-difficulty">Positions: <span id="attacker-minimax-value">10K</span></label>
-                    <input type="range" id="attacker-minimax-difficulty" min="0" max="10" step="1" value="4">
-                    <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                </div>
+            <div>
+                <label class="switch" for="game-eval">
+                    <span>Eval bar <button type="button" class="info-icon" aria-label="About the eval bar" aria-describedby="game-eval-info">i</button></span>
+                    <input type="checkbox" id="game-eval" role="switch" checked>
+                </label>
+                <div id="game-eval-info" class="info-text" role="tooltip"></div>
             </div>
-
-            <div class="player-config-container">
-                <div class="config-label">
-                    Defender
-                    <span class="tooltip-icon">?
-                        <span class="tooltip-text">Who plays the defenders (white) and the king. "NN + MCTS" is a neural network with a tree search. "Minimax" works like a chess engine and is stronger at its high settings, but plays only one rule set on each board.</span>
-                    </span>
-                </div>
-                <select id="defender-type">
-                    <option value="human" selected>Human</option>
-                    <option value="mcts">AI: NN + MCTS</option>
-                    <option value="minimax">AI: Minimax</option>
-                </select>
-                <div id="defender-mcts-difficulty-container" class="difficulty hidden">
-                    <label for="defender-mcts-difficulty">Simulations: <span id="defender-mcts-value">300</span></label>
-                    <input type="range" id="defender-mcts-difficulty" min="0" max="7" step="1" value="5" list="sim-steps">
-                    <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                </div>
-                <div id="defender-minimax-difficulty-container" class="difficulty hidden">
-                    <label for="defender-minimax-difficulty">Positions: <span id="defender-minimax-value">10K</span></label>
-                    <input type="range" id="defender-minimax-difficulty" min="0" max="10" step="1" value="4">
-                    <div class="range-ends"><span>Easy</span><span>Hard</span></div>
-                </div>
-            </div>
-
-            <div class="player-config-container">
-                <div class="config-label">
-                    Eval bar
-                    <span class="tooltip-icon">?
-                        <span class="tooltip-text">Position evaluation. "NN" is the network's own judgement, "NN + MCTS" the result of a tree search. "Minimax" is the result of a Minimax search of 500,000 positions (only for the rules Minimax plays).</span>
-                    </span>
-                </div>
-                <select id="eval-mode-select">
-                    <option value="off">Off</option>
-                    <option value="minimax">Minimax</option>
-                    <option value="nn">NN</option>
-                    <option value="nn-mcts" selected>NN + MCTS</option>
-                </select>
-            </div>
-
-            <div class="player-config-container">
-                <div class="config-label">
-                    Move sug.
-                    <span class="tooltip-icon">?
-                        <span class="tooltip-text">Suggested moves. "NN (policy)" shows the network's own move probabilities, "NN + MCTS" the share of the tree search each move got (most accurate). Select a piece to see its moves.</span>
-                    </span>
-                </div>
-                <select id="policy-mode-select">
-                    <option value="off" selected>Off</option>
-                    <option value="nn">NN (policy)</option>
-                    <option value="nn-mcts">NN + MCTS</option>
-                </select>
+            <div>
+                <label class="switch" for="game-suggestions">
+                    <span>Move suggestions <button type="button" class="info-icon" aria-label="About the move suggestions" aria-describedby="game-suggestions-info">i</button></span>
+                    <input type="checkbox" id="game-suggestions" role="switch">
+                </label>
+                <div id="game-suggestions-info" class="info-text" role="tooltip"></div>
             </div>
         </div>
 
@@ -372,6 +266,71 @@
                 M8 17 H16 V18.6 H8 Z"></path>
         </symbol>
     </svg>
+
+    <!-- Who plays a side, and how strong. It is used in the main menu and next to the board, for both
+         sides, each time with another PREFIX (init in script.js). Next to the board, the strength has
+         the texts of the class "short" instead of "long". -->
+    <template id="player-choice">
+        <!-- "Change to" shows next to the board only, where the other choice slides out of the current one -->
+        <div class="choices player-buttons" role="radiogroup" aria-label="Player">
+            <label>
+                <input type="radio" name="PREFIX-player" value="human" checked>
+                <svg aria-hidden="true"><use href="#human-icon"></use></svg>
+                <span class="text"><span class="change" aria-hidden="true">Change to</span> <span class="name">Human</span></span>
+            </label>
+            <label>
+                <input type="radio" name="PREFIX-player" value="machine">
+                <svg aria-hidden="true"><use href="#machine-icon"></use></svg>
+                <span class="text"><span class="change" aria-hidden="true">Change to</span> <span class="name">Machine</span></span>
+            </label>
+        </div>
+        <div id="PREFIX-ai" class="choices ai-choices hidden" role="radiogroup" aria-label="Kind of machine">
+            <label>
+                <input type="radio" name="PREFIX-ai" value="minimax">
+                <span class="text"><span class="change" aria-hidden="true">Change to</span> <span class="name">Minimax</span></span>
+                <button type="button" class="info-icon" aria-label="About Minimax" aria-describedby="PREFIX-minimax-info">i</button>
+            </label>
+            <div id="PREFIX-minimax-info" class="info-text" role="tooltip">
+                A Minimax alpha-beta pruning engine, inspired by the chess engine Stockfish. It
+                judges positions with a small and fast neural network, allowing it to look many
+                moves ahead. Minimax is a more rigid algorithm, that tries to find a move that
+                cannot be refuted by the opponent, assuming 'perfect' play. Its pruning algorithm
+                discards refuted lines as early as possible.
+            </div>
+            <label>
+                <input type="radio" name="PREFIX-ai" value="mcts" checked>
+                <span class="text"><span class="change" aria-hidden="true">Change to</span> <span class="name">MCTS</span></span>
+                <button type="button" class="info-icon" aria-label="About MCTS" aria-describedby="PREFIX-mcts-info">i</button>
+            </label>
+            <div id="PREFIX-mcts-info" class="info-text" role="tooltip">
+                A Monte Carlo Tree Search (MCTS) engine, inspired by AlphaZero, and trained on
+                millions of games played against itself. A large neural network both decides what
+                moves look promising to explore next, and judges the outcomes. It employs a far more
+                expensive neural network than the Minimax engine. It can therefore only evaluate
+                some thousands of new positions per second, relying instead on the positions it
+                chooses to explore being the more critical ones. Unlike Minimax, which disregards a
+                move from a single refutation far into the future, MCTS tries out moves in a more
+                dynamic fashion, and picks the one that looked best 'on average'. This is closer to
+                how a human would play a game than Minimax.
+            </div>
+        </div>
+        <div id="PREFIX-mcts" class="difficulty hidden">
+            <label for="PREFIX-sims"><span class="long">Simulations:</span> <span id="PREFIX-sims-value">300</span> <span class="short">sims</span></label>
+            <div class="slider">
+                <div class="short">Simulations per move</div>
+                <input type="range" id="PREFIX-sims" min="0" max="7" step="1" value="5" list="sim-steps">
+                <div class="range-ends"><span>Easy</span><span>Hard</span></div>
+            </div>
+        </div>
+        <div id="PREFIX-minimax" class="difficulty hidden">
+            <label for="PREFIX-positions"><span class="long">Positions:</span> <span id="PREFIX-positions-value">10K</span> <span class="short">pos.</span></label>
+            <div class="slider">
+                <div class="short">Positions per move</div>
+                <input type="range" id="PREFIX-positions" min="0" max="10" step="1" value="4">
+                <div class="range-ends"><span>Easy</span><span>Hard</span></div>
+            </div>
+        </div>
+    </template>
 
     <datalist id="sim-steps">
         <option value="0" label="1"></option>
