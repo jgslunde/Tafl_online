@@ -4,7 +4,7 @@
  * The game itself is a TaflGame (tafl.js); the DOM only shows it. The network and the tree search
  * run in a Web Worker (searchWorker.js, reached through searchClient.js). Which models exist, and
  * the rules and search settings each was trained with, comes from models.json and the models'
- * .json descriptions. Minimax runs in Web Workers of its own (the folder engine/, suggestionWorker.js).
+ * .json descriptions. Minimax runs in Web Workers of its own (the folder engine/).
  */
 'use strict';
 
@@ -183,13 +183,17 @@ const ELO_FIT = {
     minimax: { 7: { a: 548, b: 519 }, 9: { a: -349, b: 927 }, 11: { a: -439, b: 1055 } },
     mcts: { 7: { a: 1378, b: 301, highest: 3000 }, 9: { a: 1712, b: 385, highest: 3400 }, 11: { a: 2168, b: 571 } },
 };
-// Minimax gives the moves scores, where MCTS gives them visits. For the suggestions, a move that is d points
-// worse than the best one counts exp(-d / SHARE_POINTS) times as much. These numbers are twice the
-// engine's own for varied play, and lead to as many arrows as with MCTS (about 1.5 on average).
-const SHARE_POINTS = { 7: 80, 9: 40, 11: 20 };
 // The arrows of the suggestions: at most this many, for moves that count at least this much of the best one
 const MAX_ARROWS = 3;
 const ARROW_SHARE = 0.1;
+// To find that many moves instead of only the best one, Minimax needs this many times the positions for the
+// same strength (measured for three moves, see IMPLEMENTATION.md in its repository)
+const LIST_COST = 2.7;
+// Minimax gives the moves scores, where MCTS gives them visits. For the suggestions, a move that is d points
+// worse than the best one counts exp(-d / SHARE_POINTS) times as much. With these numbers there are as
+// many arrows as with MCTS (about 2 on average).
+const SHARE_POINTS = { 7: 60, 9: 60, 11: 30 };
+const DEFAULT_TEMPERATURE = 0.6;
 const SLIDE_MS = 400;
 const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
@@ -225,7 +229,8 @@ const app = {
         eval: { on: true, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
         suggestions: { on: false, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
     },
-    temperature: 0.4,     // of MCTS
+    // How varied the players are, from 0 (always the best move) to 1
+    temperature: { minimax: DEFAULT_TEMPERATURE, mcts: DEFAULT_TEMPERATURE },
     started: false,       // a game has been started from the menu (before, the board is only a backdrop)
     paused: true,         // the menu is open: no AI moves and no analysis
     token: 0,             // changes with every position change; async work checks it
@@ -243,10 +248,13 @@ try {
     console.error('[Page] Cannot start the search worker:', error);
 }
 
-/** The simulations (MCTS) or positions (Minimax) per move that give this Elo, to 2 significant digits. */
-function searchCount(type, size, elo) {
+/**
+ * The simulations (MCTS) or positions (Minimax) per move that give this Elo, to 2 significant digits;
+ * for the suggestions, which need a list of moves, Minimax needs more.
+ */
+function searchCount(type, size, elo, forSuggestions = false) {
     const { a, b } = ELO_FIT[type][size];
-    const n = 10 ** ((elo - a) / b);
+    const n = 10 ** ((elo - a) / b) * (forSuggestions && type === 'minimax' ? LIST_COST : 1);
     return n < 10 ? Math.max(1, Math.round(n)) : Number(n.toPrecision(2));
 }
 
@@ -532,7 +540,8 @@ async function runAI(token) {
         if (config.type !== 'minimax') showStatus('No network available: the AI plays with Minimax instead.', true);
         setThinking(true);
         try {
-            const result = await runMinimax(currentSide(), searchCount('minimax', app.size, config.elo));
+            const nodes = searchCount('minimax', app.size, config.elo);
+            const result = await runMinimax(currentSide(), { nodes, temperature: app.temperature.minimax });
             if (token !== app.token) return;
             move = result.move;
         } catch (error) {
@@ -559,7 +568,7 @@ async function runAI(token) {
         if (result && (result.cancelled || result.stopped)) return;
         if (result) {
             showSearchStats(result.stats);
-            move = chooseMove(result.stats.children, app.temperature);
+            move = chooseMove(result.stats.children, app.temperature.mcts);
         }
     }
     if (token !== app.token) return;
@@ -873,14 +882,15 @@ function removeFloatingPieces() {
 
 /**
  * Start what the eval bar and the suggestions need for the current position: a search by the AI that each of
- * them uses, and a network call for the outlook. When both use MCTS, one search is enough, with the
- * simulations of the stronger one; when the player to move is MCTS, its own search is enough.
+ * them uses, and a network call for the outlook. Minimax searches separately for each of them, at the same
+ * time. MCTS judges all moves in any search: when both use it, one search is enough, with the simulations
+ * of the stronger one; when the player to move is MCTS, its own search is enough.
  */
 function startAnalysis() {
     const token = app.token;
     const evalType = app.analysis.eval.on && app.analysis.eval.type;
     const usersOf = (type) => ANALYSES.filter(key => app.analysis[key].on && app.analysis[key].type === type);
-    const countOf = (key) => searchCount(app.analysis[key].type, app.size, app.analysis[key].eloBySize[app.size]);
+    const countOf = (key) => searchCount(app.analysis[key].type, app.size, app.analysis[key].eloBySize[app.size], key === 'suggestions');
     if (evalType && app.modelState === 'ready' && !app.outlook) startOutlook();
 
     if (evalType === 'minimax') setEval(null, minimax.eval && minimax.eval.ready ? 'searching…' : 'loading Minimax…');
@@ -916,13 +926,12 @@ function startAnalysis() {
  * remembers what it has found out, so it goes on from there.
  */
 async function analyseWithMinimax(key, positions) {
-    let onProgress = (result) => showMinimax(key, result);
+    const bestMoves = key === 'suggestions' ? MAX_ARROWS : 1;
     try {
         while (true) {
-            showMinimax(key, await runMinimax(key, positions, onProgress));
+            showMinimax(key, await runMinimax(key, { nodes: positions, bestMoves }));
             if (!app.analysis[key].continuous || positions >= MAX_ANALYSIS_POSITIONS) return;
             positions *= 2;
-            onProgress = () => {};  // the first rounds of the next search know less than this result
         }
     } catch (error) {
         console.error('[Analysis] Minimax failed:', error);
@@ -969,10 +978,7 @@ function showSearchStats(stats, suffix = '') {
     }
 }
 
-/**
- * Show what Minimax found, if this one of ANALYSES still uses it: on the eval bar the result of
- * engine/engine_worker.js, in the suggestions the list of suggestionWorker.js.
- */
+/** Show what Minimax found, if this one of ANALYSES still uses it. */
 function showMinimax(key, result) {
     if (!app.analysis[key].on || app.analysis[key].type !== 'minimax') return;
     // From the engine's chance to win, 1 / (1 + exp(-score / 400)), to a value from -1 to 1
@@ -984,8 +990,9 @@ function showMinimax(key, result) {
             movesToWin < 1000 ? `win in ${countText(movesToWin, 'move')}` : countText(result.nodes, 'position'));
         return;
     }
-    app.suggested = result.map(({ move, score }) => ({
-        move, q: valueOf(score), weight: Math.exp((score - result[0].score) / SHARE_POINTS[app.size]),
+    // The first move is the best one. The score of another one can still be higher, from a less deep search
+    app.suggested = result.bestMoves.map(({ move, score }) => ({
+        move, q: valueOf(score), weight: Math.min(1, Math.exp((score - result.score) / SHARE_POINTS[app.size])),
     }));
     renderSuggestions();
 }
@@ -1157,30 +1164,28 @@ function renderSuggestions() {
 // The workers that run Minimax: {worker, ready, busy} for 'attacker', 'defender', 'eval' and 'suggestions'.
 // A worker is ready when it has loaded the engine and its network (up to 13 MB), and busy while it
 // searches. It remembers what it found out earlier in the game. Each user has its own, because a weak
-// player would otherwise find the good moves of a deeper search in that memory (30 to 90 MB each).
+// player would otherwise find the good moves of a deeper search in that memory (70 to 90 MB each).
 const minimax = {};
 
 /**
- * Search the current position with Minimax for one of its users, visiting this many positions.
- * Resolves with {move, score, winChance, depth, ...} (see `search` in engine/tafl_engine.js), or
- * never, if the position changes before the search is done. For the suggestions, the result is a list
- * of all moves (suggestionWorker.js), and onProgress gets the lists found before the last one.
+ * Search the current position with Minimax for one of its users. The settings are those of `search` in
+ * engine/tafl_engine.js: {nodes (positions to visit), temperature, bestMoves}. Resolves with its result
+ * {move, score, bestMoves, ...}, or never, if the position changes before the search is done.
  */
-function runMinimax(user, positions, onProgress = null) {
+function runMinimax(user, settings) {
     return new Promise((resolve, reject) => {
         const token = app.token;
         const moves = [...app.history.map(entry => entry.lastMove), app.lastMove].filter(move => move !== null);
         const game = { size: app.size, rules: app.rules.name };
         if (!minimax[user]) {
-            const file = user === 'suggestions' ? 'suggestionWorker.js' : 'engine/engine_worker.js';
-            minimax[user] = { worker: new Worker(file), ready: false, busy: false };
+            minimax[user] = { worker: new Worker('engine/engine_worker.js'), ready: false, busy: false };
             // Searching a single position makes the worker load. The real search is sent after that,
             // so a change of position before it needs no new worker, which would download it all again
             minimax[user].worker.postMessage({ ...game, moves: [], nodes: 1 });
         }
         const search = minimax[user];
         const start = () => {
-            search.worker.postMessage({ ...game, moves, nodes: positions });
+            search.worker.postMessage({ ...game, moves, ...settings });
             search.busy = true;
         };
         const fail = (message) => {
@@ -1192,8 +1197,6 @@ function runMinimax(user, positions, onProgress = null) {
         search.worker.onmessage = ({ data }) => {
             if (data.error) {
                 fail(data.error);
-            } else if (data.progress) {
-                if (search.busy) onProgress(data.result);
             } else if (search.busy) {
                 search.busy = false;
                 resolve(data.result);
@@ -1385,7 +1388,8 @@ function updatePlayerChoice(prefix, rules) {
     const lowest = Math.max(min, Math.ceil(fit.a / step) * step);
     const highest = fit.highest || max;
     const elo = Math.min(highest, Math.max(lowest, Number(slider.value)));
-    const text = countText(searchCount(type, rules.board_size, elo), type === 'mcts' ? 'simulation' : 'position');
+    const count = searchCount(type, rules.board_size, elo, prefix.endsWith('-suggestions'));
+    const text = countText(count, type === 'mcts' ? 'simulation' : 'position');
     slider.value = elo;
     // For the colours of its track (styles.css)
     for (const [name, value] of [['--lowest', lowest], ['--highest', highest], ['--at', elo]]) {
@@ -1417,7 +1421,12 @@ function readAnalysis(prefix, settings, rules) {
     settings.eloBySize[rules.board_size] = Number($(`${prefix}-elo`).value);
 }
 
+/** Show the temperatures and the search settings of MCTS in the engine settings. */
 function updateSearchControls() {
+    for (const type of Object.keys(app.temperature)) {
+        $(`${type}-temperature-slider`).value = app.temperature[type];
+        $(`${type}-temperature-value`).textContent = app.temperature[type].toFixed(2);
+    }
     const p = app.searchParams;
     $('cpuct-slider').value = p.cPuct;
     $('cpuct-value').textContent = p.cPuct.toFixed(2);
@@ -1603,11 +1612,12 @@ function applyPrefs(prefs) {
             if (saved.eloBySize && Number.isFinite(saved.eloBySize[size])) app.analysis[key].eloBySize[size] = saved.eloBySize[size];
         }
     }
-    if (Number.isFinite(prefs.temperature)) app.temperature = prefs.temperature;
+    for (const type of Object.keys(app.temperature)) {
+        if (prefs.temperature && Number.isFinite(prefs.temperature[type])) app.temperature[type] = prefs.temperature[type];
+    }
+    updateSearchControls();
     if (prefs.modelBySize && typeof prefs.modelBySize === 'object') app.modelBySize = { ...prefs.modelBySize };
     showPlayOptions();
-    $('temperature-slider').value = app.temperature;
-    $('temperature-value').textContent = app.temperature.toFixed(2);
 }
 
 /** Show the players, the eval bar and the suggestions, with their settings, next to and below the board. */
@@ -1719,11 +1729,13 @@ function bindEvents() {
             savePrefs();
         }
     });
-    $('temperature-slider').addEventListener('input', (event) => {
-        app.temperature = Number(event.target.value);
-        $('temperature-value').textContent = app.temperature.toFixed(2);
-        savePrefs();
-    });
+    for (const type of Object.keys(app.temperature)) {
+        $(`${type}-temperature-slider`).addEventListener('input', (event) => {
+            app.temperature[type] = Number(event.target.value);
+            $(`${type}-temperature-value`).textContent = app.temperature[type].toFixed(2);
+            savePrefs();
+        });
+    }
     const searchSlider = (id, key, digits) => {
         $(`${id}-slider`).addEventListener('input', (event) => {
             app.searchParams[key] = Number(event.target.value);
@@ -1734,9 +1746,12 @@ function bindEvents() {
     searchSlider('cpuct', 'cPuct', 2);
     searchSlider('fpu-reduction', 'fpuReduction', 2);
     searchSlider('discount', 'discount', 3);
+    // MCTS back to its defaults: the search settings its network was trained with, and the temperature
     $('reset-search').addEventListener('click', () => {
         app.searchParams = modelSearchSettings(app.model && app.model.desc);
+        app.temperature.mcts = DEFAULT_TEMPERATURE;
         updateSearchControls();
+        savePrefs();
         refreshAnalysis();
     });
 }

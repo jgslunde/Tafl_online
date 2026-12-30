@@ -316,7 +316,7 @@ async function main() {
         }
         check(!(await popupShown('ng-eval')) && await analysisShown('ng', 'suggestions') === 'mcts Elo 2400 2.5K simulations', 'only one is open; on 7x7 it starts with MCTS at 2400 Elo');
         await clickOn('#ng-suggestions-ai label:nth-of-type(1)');
-        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'minimax Elo 2400 3.7K positions', 'a click inside chooses Minimax, and they stay open');
+        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'minimax Elo 2400 10K positions', 'a click inside chooses Minimax, with the positions for a list of moves, and they stay open');
         await screenshot('start_menu_settings.png');
         await clickOn('#ng-suggestions-ai label:nth-of-type(2) .info-icon');
         check(await evaluate('document.getElementById("ng-suggestions-mcts-info").getBoundingClientRect().top >= document.getElementById("ng-suggestions-ai").getBoundingClientRect().bottom') && (await analysisShown('ng', 'suggestions')).startsWith('minimax'), 'the "i" of MCTS explains it there too, below the buttons');
@@ -652,14 +652,13 @@ async function main() {
             await clickOn('#game-suggestions-ai label:nth-of-type(1)');
             check(await popupShown('game-suggestions') && !(await popupShown('game-eval')), 'the settings below the board work like those of the menu');
             await waitFor('/position|win in/.test(document.getElementById("eval-detail").textContent) && app.suggested', 'the evaluation and the suggestions of Minimax');
-            await waitFor('!minimax.suggestions.busy', 'the last round of the suggestions');
             await screenshot(`minimax_settings_${size}.png`);
             await escape();
             console.log(`     with Minimax: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
             await arrowsAreRight(`Minimax suggests moves of ${rules}`);
             check(await minimaxWorkers() === 'attacker,defender,eval,suggestions', 'both have a worker of their own');
-            check(await evaluate('app.suggested.map(s => s.move).sort().join() === app.game.legalMoves().sort().join() && app.suggested.every((s, i) => i === 0 || s.weight <= app.suggested[i - 1].weight && s.q <= app.suggested[i - 1].q)'),
-                'Minimax scores every legal move, the best one first');
+            check(await evaluate('app.suggested.length === 3 && new Set(app.suggested.map(s => s.move)).size === 3 && app.suggested.every(s => app.game.isLegalMove(s.move) && s.weight > 0 && s.weight <= 1) && app.suggested[0].weight === 1'),
+                'Minimax suggests three different moves, the best one first');
             await screenshot(`minimax_${size}.png`);
             // The arrows get lighter from the best move to the others
             check(await evaluate(`(() => { const greys = [...document.querySelectorAll('#arrows path')].map(a => getComputedStyle(a).fill.match(/[\\d.]+/g).map(Number)); return greys.every(([r, g, b], i) => r === g && g === b && (i === 0 || r <= greys[i - 1][0])) && greys[greys.length - 1][0] === 35; })()`),
@@ -670,12 +669,42 @@ async function main() {
                 for (const key of ['eval', 'suggestions']) await click(`#game-${key}-continuous`);
                 await evaluate('window.lists = 0; window.usualShow = showMinimax; showMinimax = (key, result) => { if (key === "suggestions") lists++; usualShow(key, result); }; null');
                 await waitFor(`minimax.eval && document.getElementById('eval-detail').textContent.endsWith('positions') && parseFloat(document.getElementById('eval-detail').textContent) * (document.getElementById('eval-detail').textContent.includes('M') ? 1e6 : 1e3) > 20 * ${await reached}`, 'Minimax to search on', 30000);
-                await waitFor('lists >= 8', 'the suggestions to search on', 30000);
+                await waitFor('lists >= 4', 'the suggestions to search on', 30000);
                 check(true, `with "Keep analysing", Minimax searches on (${await evaluate('document.getElementById("eval-detail").textContent')})`);
                 await evaluate('showMinimax = usualShow; null');
                 for (const key of ['eval', 'suggestions']) await click(`#game-${key}-continuous`);
                 check(!(await evaluate('app.analysis.eval.continuous || app.analysis.suggestions.continuous')), 'and both can be turned back');
                 await waitFor('!Object.values(minimax).some(search => search.busy) && app.suggested', 'the usual analysis');
+                // The temperature of Minimax: for the players, not for the eval bar and the suggestions
+                check(await evaluate('app.temperature.minimax === 0.6 && app.temperature.mcts === 0.6 && ["minimax", "mcts"].every(type => document.getElementById(type + "-temperature-value").textContent === "0.60")'),
+                    'both AIs start with a temperature of 0.6');
+                // How many different first moves it plays. Each time with a new worker, because the engine goes on
+                // from what it remembers of a position
+                const movesAt = (temperature) => evaluate(`(async () => {
+                    const moves = new Set(), { history, lastMove } = app;
+                    Object.assign(app, { history: [], lastMove: null });
+                    for (let i = 0; i < 12; i++) {
+                        stopMinimax(true, ['attacker']);
+                        moves.add((await usualRun('attacker', { nodes: 1000, temperature: ${temperature} })).move);
+                    }
+                    Object.assign(app, { history, lastMove });
+                    return moves.size;
+                })()`);
+                await evaluate('window.asked = []; window.usualRun = runMinimax; runMinimax = (user, settings) => { asked.push([user, settings.temperature, settings.bestMoves].join(":")); return usualRun(user, settings); }; null');
+                const same = await movesAt(0), varied = await movesAt(1);
+                check(same === 1 && varied > 1, `it always starts with the same move at temperature 0, and with ${varied} different ones in 12 tries at 1`);
+                await setRange('minimax-temperature-slider', 0.25);
+                check(await evaluate('document.getElementById("minimax-temperature-value").textContent') === '0.25' && await evaluate('app.temperature.mcts') === 0.6 &&
+                    await evaluate('JSON.parse(localStorage.getItem(PREFS_KEY)).temperature.minimax') === 0.25, 'its slider in the engine settings changes it, not that of MCTS, and it is remembered');
+                const side = await evaluate('currentSide()'), movesBefore = await evaluate('app.game.moveCount');
+                await choosePlayer(side, 'minimax', 'game');
+                await waitFor(`app.game.moveCount > ${movesBefore} && !app.animating && app.suggested`, 'the move of Minimax');
+                await choosePlayer(side, 'human', 'game');
+                await click('#undo-btn');
+                await waitFor(`app.game.moveCount === ${movesBefore} && app.suggested && !Object.values(minimax).some(search => search.busy)`, 'the position before');
+                check(await evaluate('[...new Set(asked)].sort().join()') === `${side}:0.25:,eval::1,suggestions::3`, 'the player uses it, the eval bar and the suggestions search without');
+                await evaluate('runMinimax = usualRun; null');
+                await setRange('minimax-temperature-slider', 0.6);
             }
             for (const key of ['eval', 'suggestions']) await click(`input[name="game-${key}-ai"][value="mcts"]`);
             await waitFor('/visits$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
@@ -894,6 +923,15 @@ async function main() {
         await idle();
         await click('#settings-btn');
         check(await evaluate('app.searchParams.discount') === 0.995, 'the search settings come from the model description');
+        const mctsSettings = () => evaluate('["mcts-temperature", "cpuct", "fpu-reduction", "discount"].map(id => document.getElementById(id + "-value").textContent).join() + " " + [app.temperature.mcts, app.searchParams.cPuct, app.searchParams.fpuReduction, app.searchParams.discount].join()');
+        const defaults = await mctsSettings();
+        for (const [id, value] of [['mcts-temperature', 0.2], ['cpuct', 3], ['fpu-reduction', 0.5], ['discount', 0.95], ['minimax-temperature', 0.3]]) await setRange(`${id}-slider`, value);
+        check(await mctsSettings() === '0.20,3.00,0.50,0.950 0.2,3,0.5,0.95', 'the sliders change the settings of MCTS');
+        await click('#reset-search');
+        check(await evaluate('document.getElementById("reset-search").textContent') === 'Reset to defaults' && defaults === '0.60,1.50,-0.25,0.995 0.6,1.5,-0.25,0.995' && await mctsSettings() === defaults &&
+            await evaluate('JSON.parse(localStorage.getItem(PREFS_KEY)).temperature.mcts') === 0.6 && await evaluate('app.temperature.minimax') === 0.3,
+            '"Reset to defaults" brings back the temperature of 0.6 and the search settings of the network, for MCTS only');
+        await setRange('minimax-temperature-slider', 0.6);
         check(await evaluate('[...document.querySelectorAll("#settingsText .panel-subtitle")].map(t => t.textContent).join()') === 'Minimax,MCTS', 'the engine settings have a part for Minimax and one for MCTS');
         await screenshot('engine_settings.png');
         await click('[data-close="settingsText"]');

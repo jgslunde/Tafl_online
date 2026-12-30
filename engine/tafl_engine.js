@@ -51,6 +51,8 @@
             engine._setPosition = module.cwrap('tafl_set_position', null, ['string', 'number']);
             engine._play = module.cwrap('tafl_play', 'number', ['number']);
             engine._state = module.cwrap('tafl_state', 'string', []);
+            engine._setTemperature = module.cwrap('tafl_set_temperature', null, ['number']);
+            engine._setBestMoves = module.cwrap('tafl_set_best_moves', null, ['number']);
             engine._search = module.cwrap('tafl_search', 'string', ['number', 'number', 'number']);
 
             module._tafl_set_memory(megabytes);
@@ -88,13 +90,27 @@
 
         /**
          * Search until a limit is reached: milliseconds, depth or nodes (positions visited).
-         * Returns {move, score, depth, nodes, seconds, line, winChance}. The score and winChance
-         * (0 to 1) are for the player to move. A score of 30000 - n is a win in n moves of either
-         * side; 20000 means that repeating positions wins.
+         * Returns {move, score, depth, nodes, seconds, line, winChance, bestMoves}. The score and
+         * winChance (0 to 1) are for the player to move. A score of 30000 - n is a win in n moves
+         * of either side; 20000 means that repeating positions wins.
+         *
+         * With temperature 0 the engine always plays the best move it finds, so the same game can
+         * come up again and again. A temperature makes it choose at random among moves that are
+         * about as good, but it never gives away a sure win. For varied and still strong games,
+         * start with a temperature of 1 and let it fall evenly to 0.5 over the first 40 moves on
+         * 11x11, 30 on 9x9 or 20 on 7x7 (both players' moves counted), and keep it there.
+         *
+         * With bestMoves = 3, for example, `bestMoves` in the result lists the three best moves as
+         * {move, score, depth, line, winChance}, the best one first. The search then gets less
+         * deep in the same time. With a temperature, the list begins with the move that was chosen
+         * at random, and moves that are about as good can be in any order.
          */
-        search({ milliseconds = 0, depth = 0, nodes = 0 }) {
+        search({ milliseconds = 0, depth = 0, nodes = 0, temperature = 0, bestMoves = 1 }) {
+            this._setTemperature(temperature);
+            this._setBestMoves(bestMoves);
             const result = JSON.parse(this._search(depth, milliseconds, nodes));
-            result.winChance = 1 / (1 + Math.exp(-result.score / SCORE_SCALE));
+            for (const found of [result, ...result.bestMoves])
+                found.winChance = 1 / (1 + Math.exp(-found.score / SCORE_SCALE));
             return result;
         }
     }

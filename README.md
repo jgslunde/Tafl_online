@@ -16,7 +16,6 @@ http://localhost:8000). It does not work from `file://`, because it uses a Web W
 | `network.js` | Runs an ONNX model, building its input from the model's `.json` description. Of its four outputs the search uses the policy and the value; the ending probabilities and the moves left show in a card on the eval bar. |
 | `searchWorker.js`, `searchClient.js` | The network and the search run in a Web Worker, which keeps the last search's tree for the next analysis (not for the AI players); the client wraps the worker in promises. |
 | `script.js`, `index.html`, `styles.css` | The page: board, input, game set-up, AI players (a move that wins at once is played without a search), eval bar, move suggestions. |
-| `suggestionWorker.js` | Scores every move of a position with Minimax, for the move suggestions: it searches the position after each move, and longer after the better ones. |
 | `engine/` | The Minimax AI: an alpha-beta search with a small network, in C++ compiled to WebAssembly, and the Web Worker that runs it. It is a copy of a build made in another repository, see "Updating Minimax". |
 | `models.json` | The models the page offers, and the default model for each rule set. |
 
@@ -62,10 +61,10 @@ formula for both, which no longer holds after a change of the engine or of a def
 The attackers, the defenders, the eval bar and the move suggestions each have their own worker, because a
 weak player would otherwise find the results of a deeper search in the engine's memory.
 
-The engine only tells the one move it would play. `suggestionWorker.js` therefore searches the position
-after every move, which takes about 15 times as many positions as a single search. `SHARE_POINTS` in
-`script.js` turns the scores into the percentages and arrows; it depends on the scale of the scores, so
-check it after a change of the networks.
+For the move suggestions the engine lists its three best moves (`bestMoves`), which takes `LIST_COST`
+times as many positions as finding only the best one. `SHARE_POINTS` turns their scores into the
+percentages and arrows; it depends on the scale of the scores, so check it after a change of the
+networks. Both are in `script.js`.
 
 ## Tests
 
