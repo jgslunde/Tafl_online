@@ -2,8 +2,8 @@
 /**
  * End-to-end test of the page in headless Chrome: serves the repository, opens index.html and
  * plays through the main features on all three boards (the main menu, human moves, the NN + MCTS
- * AI, Minimax, undo, new games with other rules, eval bar and suggestions), failing on any error in the page or
- * the search worker. Screenshots go to tests/screenshots/.
+ * AI, Minimax, undo, new games with other rules, eval bar and suggestions with both AIs), failing on
+ * any error in the page or the workers. Screenshots go to tests/screenshots/.
  *
  * Needs Node 22 or newer (built-in WebSocket) and Chrome or Chromium; the page loads
  * onnxruntime-web from the jsdelivr CDN, so it needs internet access too.
@@ -206,6 +206,14 @@ async function main() {
             await click(`input[name="${where}-${side}-player"][value="${type === 'human' ? 'human' : 'machine'}"]`);
         };
         const menuStrength = (side) => evaluate(`document.querySelector('#ng-${side}-strength label').innerText.replace(/\\s+/g, ' ').trim()`);
+        // An analysis (eval or suggestions), in the menu (ng) or in the game: its AI, its Elo, and what the screen says
+        const chooseAnalysis = async (where, key, type, elo) => {
+            await click(`input[name="${where}-${key}-ai"][value="${type}"]`);
+            await setRange(`${where}-${key}-elo`, elo);
+        };
+        const analysisShown = (where, key) => evaluate(`chosenPlayer('${where}-${key}') + ' ' + document.querySelector('#${where}-${key}-strength label').innerText.replace(/\\s+/g, ' ').trim()`);
+        const popupShown = (id) => evaluate(`getComputedStyle(document.querySelector('#${id} .popup')).display !== 'none'`);
+        const visits = 'parseInt(document.getElementById("eval-detail").textContent)';  // of the eval bar's search
         const aiOffered = (type) => evaluate(`!playerRadio('ng-defender', 'ai', '${type}').disabled`);
 
         // --- Load: the main menu, set to Copenhagen (11x11) ---
@@ -274,36 +282,64 @@ async function main() {
         await screenshot('start_menu_machine.png');
         await clickOn('#ng-defender label:nth-child(1) svg');
         check(await evaluate('chosenPlayer("ng-defender")') === 'human' && await hidden('ng-defender-ai') && await hidden('ng-defender-strength'), 'a click on the human icon hides them again');
+        // Nothing moves when a human or a machine is chosen: the places of everything that is always there
+        const places = () => evaluate('[...document.querySelectorAll("#menuText .menu-heading, #ng-size, #ng-rules, #menuText .player-buttons, #ng-eval, #ng-suggestions, #ng-start")].map(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width].map(Math.round).join(); }).join(" ")');
+        const nothingMoves = async () => {
+            const seen = new Set();
+            for (const attacker of ['human', 'minimax', 'mcts']) {
+                for (const defender of ['mcts', 'human']) {
+                    await choosePlayer('attacker', attacker);
+                    await choosePlayer('defender', defender);
+                    seen.add(await places());
+                }
+            }
+            await choosePlayer('attacker', 'human');
+            for (const elo of [1000, 4000]) { await setRange('ng-attacker-elo', elo); seen.add(await places()); }
+            await setRange('ng-attacker-elo', 2000);
+            return seen.size === 1;
+        };
+        check(await nothingMoves(), 'nothing in the menu moves when a human or a machine is chosen');
+        check(await evaluate('getComputedStyle(document.getElementById("ng-attacker-ai")).visibility') === 'hidden', 'the choices of a machine do not show for a human');
         // The eval bar and the suggestions are switches
-        const switches = () => evaluate('document.getElementById("ng-eval").checked + "," + document.getElementById("ng-suggestions").checked');
+        const switches = () => evaluate('document.getElementById("ng-eval-on").checked + "," + document.getElementById("ng-suggestions-on").checked');
         check(await switches() === 'true,false', 'the eval bar is on at first, the move suggestions are off');
-        for (const [key, word] of [['eval', 'ahead'], ['suggestions', 'pieces']]) {
-            await mouse('mouseMoved', ...await middle(`label:has(#ng-${key}) .info-icon`), 0);
-            check(await evaluate(`getComputedStyle(document.getElementById('ng-${key}-info')).display === 'block' && document.getElementById('ng-${key}-info').textContent.includes('${word}')`), `the "i" of the ${key} switch explains it`);
+        // The cogwheel of each opens its text and its settings, which stay until a click elsewhere
+        for (const [key, word] of [['eval', 'ahead'], ['suggestions', 'arrows']]) {
+            check(!(await popupShown(`ng-${key}`)), `the settings of ${key} are closed at first`);
+            await clickOn(`#ng-${key} .cog`);
+            check(await popupShown(`ng-${key}`) && (await evaluate(`document.querySelector('#ng-${key} .popup p').textContent`)).includes(word) && await switches() === 'true,false',
+                'the cogwheel opens them, with an explanation, and does not turn the switch');
         }
-        await clickOn('label:has(#ng-eval) .info-icon');
-        check(await switches() === 'true,false', 'a click on an "i" does not turn the switch');
-        await mouse('mousePressed', 5, 5, 1);
-        await mouse('mouseReleased', 5, 5, 0);
-        // The text of a switch belongs to the switch: it turns it, and does not show the text of the "i"
+        check(!(await popupShown('ng-eval')) && await analysisShown('ng', 'suggestions') === 'mcts Elo 2400 2.5K simulations', 'only one is open; on 7x7 it starts with MCTS at 2400 Elo');
+        await clickOn('#ng-suggestions-ai label:nth-of-type(1)');
+        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'minimax Elo 2400 3.7K positions', 'a click inside chooses Minimax, and they stay open');
+        await screenshot('start_menu_settings.png');
+        await clickOn('#ng-suggestions-ai label:nth-of-type(2) .info-icon');
+        check(await evaluate('document.getElementById("ng-suggestions-mcts-info").getBoundingClientRect().top >= document.getElementById("ng-suggestions-ai").getBoundingClientRect().bottom') && (await analysisShown('ng', 'suggestions')).startsWith('minimax'), 'the "i" of MCTS explains it there too, below the buttons');
+        await clickOn('#ng-suggestions-ai label:nth-of-type(2)');
+        await escape();
+        check(!(await popupShown('ng-suggestions')) && (await analysisShown('ng', 'suggestions')).startsWith('mcts'), 'Escape closes them');
+        // Each board size has its own Elo, kept while the menu is open
+        await setRange('ng-eval-elo', 1800);
+        await chooseSize(11);
+        check(await analysisShown('ng', 'eval') === 'mcts Elo 3600 320 simulations', 'on 11x11 the eval bar starts with 3600 Elo');
+        await chooseSize(7);
+        check(await analysisShown('ng', 'eval') === 'mcts Elo 1800 25 simulations', 'and 7x7 keeps the Elo chosen for it');
+        await setRange('ng-eval-elo', 2400);
+        // The text of a switch belongs to the switch: it turns it, and does not open the settings
         const onText = async (id) => { const [x, y] = await evaluate(`(() => { const r = document.querySelector('label[for=${id}] span').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()`); return [x, y]; };
-        const infoOf = (id) => evaluate(`getComputedStyle(document.getElementById('${id}-info')).display !== 'none'`);
-        await mouse('mouseMoved', ...await onText('ng-eval'), 0);
-        check(!(await infoOf('ng-eval')), 'the text of the "i" does not show when the mouse is elsewhere on the switch');
         for (const state of ['false,false', 'true,false']) {
-            const [x, y] = await onText('ng-eval');
+            const [x, y] = await onText('ng-eval-on');
             await mouse('mousePressed', x, y, 1);
             await mouse('mouseReleased', x, y, 0);
-            check(await switches() === state && !(await infoOf('ng-eval')), 'a click on the text turns the switch');
+            check(await switches() === state && !(await popupShown('ng-eval')), 'a click on the text turns the switch');
         }
-        await screenshot('start_menu_switch_info.png');
-        await mouse('mouseMoved', 5, 5, 0);
-        await clickOn('#ng-eval');
-        await clickOn('#ng-suggestions');
+        await clickOn('#ng-eval-on');
+        await clickOn('#ng-suggestions-on');
         check(await switches() === 'false,true', 'a click turns each on or off');
         await screenshot('start_menu_switches.png');
-        await clickOn('#ng-eval');
-        await clickOn('#ng-suggestions');
+        await clickOn('#ng-eval-on');
+        await clickOn('#ng-suggestions-on');
         // The rules screen of each board size: the main rule set first, the others often as "Like ..., except"
         const chosenCard = () => evaluate('document.querySelector("#ruleset-list .chosen").dataset.ruleset');
         for (const [size, names] of [[11, 'copenhagen,fetlar,historical_lewis,historical_bell,simple_tafl'],
@@ -384,13 +420,13 @@ async function main() {
             await evaluate('(() => { const r = document.getElementById("board-table").getBoundingClientRect(); return Math.abs(r.width - 700) < 2 && Math.abs(r.height - 700) < 2; })()'),
             'chess-style coordinates sit outside the 7x7 board without shrinking it');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'its corners and throne are marked');
-        await waitFor('app.modelState === "ready" && app.analysis.stats && app.analysis.stats.visits >= 200', 'the Brandubh 2 model and its analysis', 60000);
+        await waitFor(`app.modelState === "ready" && ${visits} >= 2500`, 'the Brandubh 2 model and its analysis', 60000);
         const score = await evaluate('document.getElementById("eval-value").textContent');
         check(/^[+-]\d+\.\d+$/.test(score), `the Brandubh 2 network evaluates the position (${score})`);
 
         // --- The network's outlook: hidden until the pointer is on the eval bar ---
         const outlookShown = () => evaluate('getComputedStyle(document.getElementById("eval-outlook")).display !== "none"');
-        await waitFor('app.analysis.nn && app.analysis.nn.ending', 'the network\'s outlook');
+        await waitFor('app.outlook && app.outlook.ending', 'the network\'s outlook');
         check(!(await outlookShown()), 'the outlook is hidden at first');
         const [ex, ey] = await evaluate('(() => { const r = document.getElementById("eval-bar-container").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
         await mouse('mouseMoved', ex, ey, 0);
@@ -541,6 +577,38 @@ async function main() {
 
         // --- Minimax on each board size, as both players and on the eval bar ---
         const minimaxWorkers = () => evaluate('Object.keys(minimax).sort().join()');
+        // The arrows: one for the best move, and for up to two more that count at least a quarter as much. Each
+        // goes from the edge of the piece to the middle of its target square
+        const arrowsAreRight = async (what) => {
+            await waitFor('app.suggested && document.querySelectorAll("#arrows path").length > 0', what);
+            const problem = await evaluate(`(() => {
+                const best = [...app.suggested].sort((a, b) => b.weight - a.weight);
+                const expected = best.slice(0, 3).filter(s => s.weight >= 0.25 * best[0].weight).reverse();
+                const arrows = [...document.querySelectorAll('#arrows path')];
+                if (arrows.length !== expected.length) return arrows.length + ' arrows, not ' + expected.length;
+                for (let i = 0; i < arrows.length; i++) {
+                    if (!app.game.isLegalMove(expected[i].move)) return 'not a legal move';
+                    const a = arrows[i].getBoundingClientRect(), from = cellRect(moveFrom(expected[i].move)), to = cellRect(moveTo(expected[i].move));
+                    const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
+                    const [x0, y0] = middle(from), [x1, y1] = middle(to), across = Math.abs(x1 - x0) > Math.abs(y1 - y0);
+                    const side = Math.sign(across ? x1 - x0 : y1 - y0), cell = from.width;
+                    const [tail, tip] = across ? (side > 0 ? [a.left, a.right] : [a.right, a.left]) : (side > 0 ? [a.top, a.bottom] : [a.bottom, a.top]);
+                    const [start, end] = across ? [x0, x1] : [y0, y1];
+                    if (Math.abs((tail - start) * side - 0.4 * cell) > 2 || Math.abs((tip - end) * side - 0.1 * cell) > 2) return 'arrow ' + i + ' does not go from its piece to its target';
+                    if (Math.abs((across ? middle(a)[1] - y0 : middle(a)[0] - x0)) > 2) return 'arrow ' + i + ' is not on its line';
+                }
+                return '';
+            })()`);
+            check(problem === '', `${what}, with arrows for the best ones${problem && `: ${problem}`}`);
+            // With a piece selected, only its arrows stay
+            await evaluate('window.bestFrom = moveFrom([...app.suggested].sort((a, b) => b.weight - a.weight)[0].move); app.selected = bestFrom; render(); renderSuggestions()');
+            const own = await count('#arrows path');
+            await evaluate('app.selected = app.cells.findIndex((_, sq) => app.game.isOwnPiece(sq) && !app.suggested.some(s => moveFrom(s.move) === sq)); render(); renderSuggestions()');
+            const none = await evaluate('app.selected < 0') || await count('#arrows path') === 0;
+            await evaluate('app.selected = -1; render(); renderSuggestions()');
+            check(own >= 1 && none, 'a selected piece only shows its own arrows');
+            return true;
+        };
         for (const [size, rules] of [[7, 'brandubh_2_5w'], [9, 'sami_tablut'], [11, 'copenhagen']]) {
             await click('#menu-btn');
             await chooseSize(size);
@@ -561,11 +629,32 @@ async function main() {
             await choosePlayer('defender', 'human', 'game');
             await idle();
             if (await evaluate('app.game.gameOver')) await click('#undo-btn');
+            if (!(await evaluate('app.analysis.suggestions.on'))) await click('#game-suggestions-on');
             await waitFor('/visits$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation');
             console.log(`     evaluation: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
             check((await minimaxWorkers()) === 'attacker,defender', 'each player has its own worker');
+            // Minimax for the eval bar and the suggestions, chosen behind the cogwheels below the board
+            const mctsArrows = await arrowsAreRight(`MCTS suggests moves of ${rules}`);
+            await clickOn('#game-eval .cog');
+            await clickOn('#game-eval-ai label:nth-of-type(1)');
+            await clickOn('#game-suggestions .cog');
+            await clickOn('#game-suggestions-ai label:nth-of-type(1)');
+            check(await popupShown('game-suggestions') && !(await popupShown('game-eval')), 'the settings below the board work like those of the menu');
+            await waitFor('/position|win in/.test(document.getElementById("eval-detail").textContent) && app.suggested', 'the evaluation and the suggestions of Minimax');
+            await waitFor('!minimax.suggestions.busy', 'the last round of the suggestions');
+            await screenshot(`minimax_settings_${size}.png`);
+            await escape();
+            console.log(`     with Minimax: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
+            await arrowsAreRight(`Minimax suggests moves of ${rules}`);
+            check(await minimaxWorkers() === 'attacker,defender,eval,suggestions', 'both have a worker of their own');
+            check(await evaluate('app.suggested.map(s => s.move).sort().join() === app.game.legalMoves().sort().join() && app.suggested.every((s, i) => i === 0 || s.weight <= app.suggested[i - 1].weight && s.q <= app.suggested[i - 1].q)'),
+                'Minimax scores every legal move, the best one first');
             await screenshot(`minimax_${size}.png`);
+            for (const key of ['eval', 'suggestions']) await click(`input[name="game-${key}-ai"][value="mcts"]`);
+            await waitFor('/visits$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
+            check(mctsArrows, 'and back to MCTS');
         }
+        await click('#game-suggestions-on');
         // Where both AIs can play, a click changes from one to the other
         await click('#menu-btn');
         await click('#menu-back');
@@ -633,22 +722,39 @@ async function main() {
             await chooseSize(size);
             await chooseRules(rules);
             check(!(await hidden('ng-warning')), `the menu warns that MCTS was not trained with ${rules}`);
-            if (await switches() === 'true,false') await click('#ng-suggestions');
+            if (await switches() === 'true,false') await click('#ng-suggestions-on');
             await click('#ng-start');
             await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ visits$/.test(document.getElementById("eval-detail").textContent) &&
                 document.querySelectorAll(".policy-overlay").length > 0`, `the eval bar and the suggestions under ${rules}`, 60000);
-            check(await evaluate('app.evalBar && app.suggestions'), `with both switches on, MCTS evaluates ${rules} and suggests moves`);
+            check(await evaluate('app.analysis.eval.on && app.analysis.suggestions.on'), `with both switches on, MCTS evaluates ${rules} and suggests moves`);
         }
         await click('#menu-btn');
         check(await switches() === 'true,true', 'the menu shows the switches as they are in the game');
-        await click('#ng-eval');
-        await click('#ng-suggestions');
+        await click('#ng-eval-on');
+        await click('#ng-suggestions-on');
         await click('#ng-start');
         await sleep(300);
-        check(await hidden('AI-eval') && await count('.policy-overlay') === 0 && await evaluate('app.analysisJobs.length') === 0,
+        check(await hidden('AI-eval') && await count('.policy-overlay, #arrows path') === 0 && await evaluate('app.analysisJobs.length') === 0,
             'with both switches off there is no eval bar, no suggestion and no search');
         await click('#menu-btn');
-        await click('#ng-eval');
+        await click('#ng-eval-on');
+        // The settings of the menu are those of the game, and are remembered; one search serves both, with
+        // the simulations of the stronger one
+        await click('#ng-suggestions-on');
+        await chooseAnalysis('ng', 'eval', 'mcts', 3000);
+        await chooseAnalysis('ng', 'suggestions', 'mcts', 3200);
+        await evaluate('client.search = function (game, params, onProgress) { window.asked = params.sims; return SearchClient.prototype.search.call(this, game, params, onProgress); }; null');
+        await click('#ng-start');
+        check(await analysisShown('game', 'eval') === 'mcts Elo 3000 29 simulations' && await analysisShown('game', 'suggestions') === 'mcts Elo 3200 64 simulations', 'the game gets the settings of the menu');
+        // There can be more visits than asked for: the last search was of the same position
+        await waitFor(`${visits} >= 64 && app.suggested`, 'the search for both');
+        check(await evaluate('app.analysisJobs.length') === 2 && await evaluate('asked') === 64, 'one search with 64 simulations serves both, next to the call for the outlook');
+        await evaluate('delete client.search');
+        check(await evaluate('(() => { const { eval: e, suggestions: s } = JSON.parse(localStorage.getItem(PREFS_KEY)).analysis; return e.on && s.on && e.type === "mcts" && e.eloBySize[11] === 3000 && s.eloBySize[11] === 3200 && e.eloBySize[7] === 2400; })()'),
+            'they are remembered for each board size');
+        await click('#menu-btn');
+        for (const key of ['eval', 'suggestions']) await chooseAnalysis('ng', key, 'mcts', 3600);
+        await click('#ng-suggestions-on');
         await click('#ng-start');
 
         // --- Sami Tablut (9x9): defenders first, the king escapes to the edge ---
@@ -688,32 +794,32 @@ async function main() {
             'the game gets the players of the menu, and the buttons next to the board show them');
         check(await hidden('model-warning'), 'no rules warning when the model plays its own rules');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'Copenhagen has corners and a throne');
-        await waitFor('app.analysis.stats && app.analysis.stats.visits >= 200', 'the eval bar analysis', 60000);
+        await waitFor(`${visits} >= 200`, 'the eval bar analysis', 60000);
         console.log(`     analysis: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
         await click('#board td[data-sq="3"]');
         await click('#board td[data-sq="14"]');
         await waitFor('app.game.moveCount === 2 && !app.animating', 'the AI defender to answer', 60000);
         check(true, 'the MCTS defender answers');
         // The eval bar and the suggestions below the board: the same switches as in the menu
-        const gameSwitches = () => evaluate('document.getElementById("game-eval").checked + "," + document.getElementById("game-suggestions").checked');
+        const gameSwitches = () => evaluate('document.getElementById("game-eval-on").checked + "," + document.getElementById("game-suggestions-on").checked');
         check(await gameSwitches() === 'true,false', 'the switches below the board show what is on');
-        await clickOn('#game-suggestions');
+        await clickOn('#game-suggestions-on');
         await waitFor('document.querySelectorAll(".policy-overlay").length > 0', 'the move suggestions');
-        check(await evaluate('app.suggestions'), 'a click turns the move suggestions on');
+        check(await evaluate('app.analysis.suggestions.on'), 'a click turns the move suggestions on');
         await screenshot('copenhagen.png');
-        await clickOn('#game-eval');
+        await clickOn('#game-eval-on');
         check(await hidden('AI-eval') && await gameSwitches() === 'false,true', 'the eval bar can be turned off alone');
         await waitFor('document.querySelectorAll(".policy-overlay").length > 0', 'the move suggestions without the eval bar');
-        await mouse('mouseMoved', ...await onText('game-eval'), 0);
-        check(!(await infoOf('game-eval')), 'the text of the "i" does not show when the mouse is elsewhere on the switch there either');
-        await mouse('mouseMoved', ...await middle('label[for=game-eval] .info-icon'), 0);
-        check(await infoOf('game-eval') && await evaluate('document.getElementById("game-eval-info").textContent === document.getElementById("ng-eval-info").textContent'),
-            'on the "i" it shows, with the same text as in the menu');
-        await screenshot('switch_info.png');
-        await mouse('mouseMoved', 5, 5, 0);
-        await clickOn('#game-eval');
-        await clickOn('#game-suggestions');
-        check(!(await hidden('AI-eval')) && await count('.policy-overlay') === 0, 'both can be turned back');
+        await clickOn('#game-eval .cog');
+        check(await popupShown('game-eval') && await evaluate('document.querySelector("#game-eval .popup p").textContent === document.querySelector("#ng-eval .popup p").textContent') &&
+            await evaluate('(() => { const r = document.querySelector("#game-eval .popup").getBoundingClientRect(); return r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()'),
+            'the cogwheel shows the same text as in the menu, inside the screen');
+        await screenshot('switch_settings.png');
+        await clickOn('#game-eval .cog');
+        check(!(await popupShown('game-eval')), 'a second click on it closes the settings');
+        await clickOn('#game-eval-on');
+        await clickOn('#game-suggestions-on');
+        check(!(await hidden('AI-eval')) && await count('.policy-overlay, #arrows path') === 0, 'both can be turned back');
         await click('#undo-btn');
         await idle();
         check(await evaluate('app.game.moveCount') === 0, 'undo returns to the human attacker\'s turn');
@@ -728,7 +834,10 @@ async function main() {
             await evaluate(`window.used = []; client.usualSearch = client.usualSearch || client.search;
                 client.search = function (game, params, onProgress) {
                     const job = this.usualSearch(game, params, onProgress), ofAI = isAITurn();
-                    job.promise.then(({ stats, stopped }) => { if (ofAI && stats && !stopped) used.push(params.sims + ':' + stats.visits); });
+                    job.promise.then(({ stats, stopped }) => {
+                        if (ofAI && stats && !stopped) used.push(params.sims + ':' + stats.visits);
+                        if (!ofAI && stats) window.analysed = stats;
+                    });
                     return job;
                 }; null`);
             await waitFor(`used.length >= ${moves}`, 'the searches of the AI', 60000);
@@ -739,8 +848,9 @@ async function main() {
         await choosePlayer('attacker', 'human', 'game');
         await setRange('game-defender-elo', 2400);  // 3 simulations
         await click('#restart-btn');
-        await waitFor('!isAITurn() && !app.animating && app.analysis.stats && app.analysis.stats.visits >= 300', 'the analysis of the eval bar', 60000);
-        await evaluate('used.length = 0; playMove(app.analysis.stats.children.reduce((x, y) => (y.visits > x.visits ? y : x)).move)');
+        await evaluate('window.analysed = null');
+        await waitFor('!isAITurn() && !app.animating && window.analysed && analysed.visits >= 300', 'the analysis of the eval bar', 60000);
+        await evaluate('used.length = 0; playMove(analysed.children.reduce((x, y) => (y.visits > x.visits ? y : x)).move)');
         check(await used(1) === '3:3', 'and after a move the eval bar has searched deeply, MCTS with 3 simulations makes 3');
         await choosePlayer('attacker', 'mcts', 'game');
         await click('#menu-btn');
@@ -759,7 +869,7 @@ async function main() {
         check(await evaluate('app.searchParams.discount') === 0.995, 'the search settings come from the model description');
         await evaluate('document.getElementById("continuous-eval-toggle").click()');
         await click('[data-close="settingsText"]');
-        await waitFor('app.analysis.stats && app.analysis.stats.visits > 1000', 'continuous analysis past 1000 visits', 90000);
+        await waitFor(`${visits} > 1000`, 'continuous analysis past 1000 visits', 90000);
         check(true, `continuous analysis runs (${await evaluate('document.getElementById("eval-detail").textContent')})`);
         await evaluate('document.getElementById("continuous-eval-toggle").click()');
 
@@ -784,9 +894,19 @@ async function main() {
         await phone(390, 844);
         check(await evaluate('document.getElementById("play-options").parentElement.id') === 'settings-play-slot', 'on a phone they are in the Settings panel');
         await screenshot('phone.png');
-        await click('#settings-btn');
-        await screenshot('phone_settings.png');
-        await click('[data-close="settingsText"]');
+        for (const [width, height] of [[360, 640], [390, 844]]) {
+            await phone(width, height);
+            await click('#settings-btn');
+            for (const key of ['eval', 'suggestions']) {
+                await clickOn(`#game-${key} .cog`);
+                check(await evaluate(`(() => { const r = document.querySelector('#game-${key} .popup').getBoundingClientRect(); return r.height > 100 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`),
+                    `there the cogwheel of ${key} opens its settings inside the ${width}x${height} screen`);
+                await screenshot(`phone_settings_${key}.png`);
+                await escape();
+            }
+            await screenshot('phone_settings.png');
+            await click('[data-close="settingsText"]');
+        }
         await browser.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 }, page);
         // The players below the board: a tap holds the other choice out, a tap on it changes the player
         const tap = async (selector) => {
@@ -824,7 +944,7 @@ async function main() {
         await waitFor('app.selected === 38', 'the tap to select the piece', 3000);
         check(true, 'a tap selects a piece');
         // A tap on the eval bar shows the outlook (no hover on a touch screen), inside the screen
-        await waitFor('app.analysis.nn && app.analysis.nn.ending', 'the network\'s outlook');
+        await waitFor('app.outlook && app.outlook.ending', 'the network\'s outlook');
         const [tx, ty] = await evaluate('(() => { const r = document.getElementById("AI-eval").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
         await touch('touchStart', [{ x: tx, y: ty }]);
         await touch('touchEnd', []);
@@ -856,8 +976,21 @@ async function main() {
             check(await fits(), `everything fits on a ${width}x${height} screen without scrolling`);
         }
         await screenshot('phone_small.png');
-        // The menu fits too, with two machines, the MCTS warning and the longest name of a rule set
+        // The menu: nothing moves, the settings are inside the screen, and it fits, with two machines, the
+        // MCTS warning and the longest name of a rule set
         await click('#menu-btn');
+        for (const [width, height] of [[390, 844], [360, 640]]) {
+            await phone(width, height);
+            await chooseRules('copenhagen');
+            check(await nothingMoves(), `on a ${width}x${height} screen nothing in the menu moves either`);
+            for (const key of ['eval', 'suggestions']) {
+                await clickOn(`#ng-${key} .cog`);
+                check(await evaluate(`(() => { const r = document.querySelector('#ng-${key} .popup').getBoundingClientRect(); return r.height > 100 && r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })()`),
+                    `and the settings of ${key} open inside it`);
+                await screenshot(`phone_menu_${key}.png`);
+                await escape();
+            }
+        }
         for (const [rules, player] of [['copenhagen', 'minimax'], ['historical_lewis', 'mcts']]) {
             await chooseRules(rules);
             await choosePlayer('attacker', player);

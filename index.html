@@ -25,6 +25,8 @@
             </table>
             <div id="board-ranks" class="board-coords" aria-hidden="true"></div>
             <div id="board-files" class="board-coords" aria-hidden="true"></div>
+            <!-- The best moves of the move suggestions (drawArrow in script.js) -->
+            <svg id="arrows" aria-hidden="true"></svg>
         </div>
 
         <div id="player-names">
@@ -78,8 +80,10 @@
                     defenders are. It is on a chess engine's scale: about +1 is a clear edge, +5 almost a win. It is
                     made from the AI's value, which goes from −1 (the defenders win) to +1 (the attackers win),
                     with the conversion Leela Chess Zero uses.
-                    Move suggestions show each move's share of the search, and its evaluation on the same scale,
-                    also from the attackers' side.
+                    Move suggestions show how promising each move is, compared with the others, and its evaluation
+                    on the same scale, also from the attackers' side. Arrows show the best move, and up to two
+                    others that are at least a quarter as promising.
+                    The cogwheels of both have a choice between Minimax and MCTS, and their strength.
                 </p>
                 <p>
                     Point at the eval bar (tap it on a phone) to see the value behind the evaluation, and what the
@@ -95,6 +99,7 @@
             <div class="panel-content pending">
                 <button id="menu-close" class="close-btn hidden" aria-label="Back to the game">✕</button>
                 <div class="panel-title">Main menu</div>
+                <div class="menu-heading">Board and rules</div>
                 <!-- One picture per board size, drawn by drawBoardChoices in script.js -->
                 <div id="ng-size" class="choices" role="radiogroup" aria-label="Board">
                     <label>
@@ -117,6 +122,7 @@
                     <span>Rules: <span id="ng-ruleset-name"></span></span>
                     <button id="change-rules" class="small-btn">Change rules</button>
                 </div>
+                <div class="menu-heading">Players</div>
                 <div class="menu-grid">
                     <div>
                         <div class="field">Attackers (black)</div>
@@ -127,27 +133,36 @@
                         <div id="ng-defender" role="group" aria-label="Defenders (white)"></div>
                     </div>
                 </div>
+                <div class="menu-heading">Analysis during the game</div>
+                <!-- The game has the same switches and settings, copied from here (init in script.js) -->
                 <div class="menu-grid">
-                    <div>
-                        <label class="switch" for="ng-eval">
-                            <span>Eval bar <button type="button" class="info-icon" aria-label="About the eval bar" aria-describedby="ng-eval-info">i</button></span>
-                            <input type="checkbox" id="ng-eval" role="switch" checked>
+                    <div id="ng-eval" class="analysis">
+                        <label class="switch" for="ng-eval-on">
+                            <span>Eval bar <button type="button" class="cog" aria-label="About the eval bar, and its settings"><svg aria-hidden="true"><use href="#cog-icon"></use></svg></button></span>
+                            <input type="checkbox" id="ng-eval-on" role="switch" checked>
                         </label>
-                        <div id="ng-eval-info" class="info-text" role="tooltip">
-                            Shows who is ahead in the current position. Positive numbers are good for the
-                            attackers, negative numbers for the defenders. About 1 is a clear edge, and 5
-                            is almost a win.
+                        <div class="popup" role="group" aria-label="Settings of the eval bar">
+                            <p>
+                                Shows who is ahead in the current position. Positive numbers are good for the
+                                attackers, negative numbers for the defenders. About 1 is a clear edge, and 5
+                                is almost a win.
+                            </p>
+                            <div class="machine"></div>
                         </div>
                     </div>
-                    <div>
-                        <label class="switch" for="ng-suggestions">
-                            <span>Move suggestions <button type="button" class="info-icon" aria-label="About the move suggestions" aria-describedby="ng-suggestions-info">i</button></span>
-                            <input type="checkbox" id="ng-suggestions" role="switch">
+                    <div id="ng-suggestions" class="analysis">
+                        <label class="switch" for="ng-suggestions-on">
+                            <span>Move suggestions <button type="button" class="cog" aria-label="About the move suggestions, and their settings"><svg aria-hidden="true"><use href="#cog-icon"></use></svg></button></span>
+                            <input type="checkbox" id="ng-suggestions-on" role="switch">
                         </label>
-                        <div id="ng-suggestions-info" class="info-text" role="tooltip">
-                            Shows on the board which pieces have good moves. The percentage says how
-                            promising they are, and the number is the evaluation after the best one, as on
-                            the eval bar. Select a piece to see the same for each of its moves.
+                        <div class="popup" role="group" aria-label="Settings of the move suggestions">
+                            <p>
+                                Shows the best moves on the board as arrows, up to three of them, and which
+                                pieces have good moves. The percentage says how promising they are, and the
+                                number is the evaluation after the best one, as on the eval bar. Select a piece
+                                to see the same for each of its moves.
+                            </p>
+                            <div class="machine"></div>
                         </div>
                     </div>
                 </div>
@@ -185,15 +200,11 @@
                 </label>
                 <div class="hint">Randomness of the AI's moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play.</div>
 
-                <label class="field">Analysis simulations: <span id="mcts-simulations-value">300</span>
-                    <input type="range" id="mcts-simulations-slider" min="0" max="7" step="1" value="5" list="sim-steps">
-                </label>
-                <div class="hint">Simulations for the eval bar and move suggestions on a human's turn (the AI players have their own setting). Each board size keeps its own simulation counts.</div>
-
                 <label class="check">
                     <input type="checkbox" id="continuous-eval-toggle">
                     Keep analysing until the position changes
                 </label>
+                <div class="hint">For the eval bar and the move suggestions when they use MCTS: it searches on after it has reached their Elo.</div>
 
                 <div class="panel-subtitle">Search settings <button id="reset-search" class="small-btn">Use the model's</button></div>
                 <label class="field">c_puct (exploration): <span id="cpuct-value">1.50</span>
@@ -216,22 +227,10 @@
     </div>
 
     <div id="buttons-container">
-        <!-- The same switches as in the main menu, from where the texts of the "i" are copied (init in script.js) -->
+        <!-- The switches and settings of the main menu's analysis, for the game (init in script.js) -->
         <div id="play-options">
-            <div>
-                <label class="switch" for="game-eval">
-                    <span>Eval bar <button type="button" class="info-icon" aria-label="About the eval bar" aria-describedby="game-eval-info">i</button></span>
-                    <input type="checkbox" id="game-eval" role="switch" checked>
-                </label>
-                <div id="game-eval-info" class="info-text" role="tooltip"></div>
-            </div>
-            <div>
-                <label class="switch" for="game-suggestions">
-                    <span>Move suggestions <button type="button" class="info-icon" aria-label="About the move suggestions" aria-describedby="game-suggestions-info">i</button></span>
-                    <input type="checkbox" id="game-suggestions" role="switch">
-                </label>
-                <div id="game-suggestions-info" class="info-text" role="tooltip"></div>
-            </div>
+            <div id="game-eval" class="analysis"></div>
+            <div id="game-suggestions" class="analysis"></div>
         </div>
 
         <div id="help-container">
@@ -247,8 +246,13 @@
         </div>
     </div>
 
-    <!-- The icons of the main menu, in the colour of the text around them -->
+    <!-- The icons, in the colour of the text around them -->
     <svg class="hidden">
+        <!-- A ring, and around it a dashed circle: the dashes are eight teeth -->
+        <symbol id="cog-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor">
+            <circle cx="12" cy="12" r="6" stroke-width="4.6"></circle>
+            <circle cx="12" cy="12" r="9.8" stroke-width="3.8" stroke-dasharray="3.848"></circle>
+        </symbol>
         <symbol id="human-icon" viewBox="0 0 24 24">
             <circle cx="12" cy="7" r="5"></circle>
             <path d="M2.5 22 C2.5 16.5 6.5 14 12 14 S21.5 16.5 21.5 22 Z"></path>
@@ -265,8 +269,8 @@
         </symbol>
     </svg>
 
-    <!-- Who plays a side, and how strong. It is used in the main menu and next to the board, for both
-         sides, each time with another PREFIX (init in script.js) -->
+    <!-- Who plays a side: this and the machine's settings (the next template) are used in the main menu and
+         next to the board, for both sides, each time with another PREFIX (init in script.js) -->
     <template id="player-choice">
         <!-- "Change to" shows next to the board only, where the other choice slides out of the current one -->
         <div class="choices player-buttons" role="radiogroup" aria-label="Player">
@@ -281,6 +285,10 @@
                 <span class="text"><span class="change" aria-hidden="true">Change to</span> <span class="name">Machine</span></span>
             </label>
         </div>
+    </template>
+
+    <!-- The kind of machine and its strength, for the players, the eval bar and the move suggestions -->
+    <template id="machine-choice">
         <div id="PREFIX-ai" class="choices ai-choices hidden" role="radiogroup" aria-label="Kind of machine">
             <label>
                 <input type="radio" name="PREFIX-ai" value="minimax">
@@ -311,8 +319,8 @@
                 how a human would play a game than Minimax.
             </div>
         </div>
-        <!-- The number of simulations or positions is next to the Elo in the menu, and above the slider next to
-             the board -->
+        <!-- The number of simulations or positions is next to the Elo, or above the slider for the players next
+             to the board -->
         <div id="PREFIX-strength" class="difficulty hidden">
             <label for="PREFIX-elo"><span>Elo <span id="PREFIX-elo-value">2000</span></span> <span class="count"></span></label>
             <div class="slider">
@@ -323,18 +331,8 @@
         </div>
     </template>
 
-    <datalist id="sim-steps">
-        <option value="0" label="1"></option>
-        <option value="1" label="3"></option>
-        <option value="2" label="10"></option>
-        <option value="3" label="30"></option>
-        <option value="4" label="100"></option>
-        <option value="5" label="300"></option>
-        <option value="6" label="1000"></option>
-        <option value="7" label="3000"></option>
-    </datalist>
-
-    <!-- Rules engine and search (the network runs in searchWorker.js, Minimax in engine/engine_worker.js) -->
+    <!-- Rules engine and search (the network runs in searchWorker.js, Minimax in engine/engine_worker.js
+         and suggestionWorker.js) -->
     <script src="tafl.js"></script>
     <script src="mcts.js"></script>
     <script src="network.js"></script>

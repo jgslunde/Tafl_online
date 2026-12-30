@@ -94,6 +94,17 @@ body {
     padding-top: 0.5vh;
 }
 
+/* The arrows of the move suggestions: over the pieces, below the numbers of the suggestions */
+#arrows {
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    width: 100%;
+    height: 100%;
+    fill: #2f6fe0;
+    pointer-events: none;
+}
+
 /* Dim the hanging coordinates when a panel or game-over overlay covers the board */
 #board-and-players:has(.panel:not(.hidden)) .board-coords {
     opacity: 0.1;
@@ -777,6 +788,10 @@ body.dragging #board td {
     margin: 1.2vh 0 0.3vh;
 }
 
+.menu-grid .field {
+    margin-top: 0;
+}
+
 .panel .field select,
 .panel .field input[type="range"] {
     display: block;
@@ -835,6 +850,27 @@ body.dragging #board td {
 
 #menuText.over-game {
     background-color: rgba(0, 0, 0, 0.94);
+}
+
+/* The title of a part of the menu, with a line that divides it from the part before */
+.menu-heading {
+    display: flex;
+    align-items: center;
+    gap: 1.5vh;
+    margin: 3.5vh 0 1.5vh;
+    color: #8fb0e0;
+    font-size: 1.6vh;
+}
+
+.menu-heading::after {
+    content: '';
+    flex: 1;
+    height: 1px;
+    background-color: #3a4a62;
+}
+
+.panel-title + .menu-heading {
+    margin-top: 1.5vh;
 }
 
 #menuText .panel-content {
@@ -950,6 +986,13 @@ body.dragging #board td {
     padding: 0.4vh;
 }
 
+/* In the menu, the choices of a machine keep their place when a human is chosen, so nothing moves */
+#ng-attacker .hidden,
+#ng-defender .hidden {
+    display: block;
+    visibility: hidden;
+}
+
 /* The "i" in the corner of a button. Its text shows on hover, on keyboard focus, and after a click
    (for touch screens), right below the button and over what follows */
 .info-icon {
@@ -984,9 +1027,42 @@ body.dragging #board td {
     }
 }
 
-/* As wide as the menu (left and right are those of .menu-grid) */
-.info-text {
+/* The settings of the eval bar and of the suggestions, which the cogwheel opens above their switch */
+.popup {
     display: none;
+    bottom: calc(100% + 1vh);
+}
+
+.analysis.open .popup {
+    display: block;
+}
+
+.popup p {
+    margin: 0;
+}
+
+.popup .ai-choices {
+    position: relative;
+    display: flex;
+    margin: 1.2vh 0;
+
+    &::before {
+        display: none;
+    }
+
+    label {
+        margin: 0;
+        font-size: 1.7vh;
+    }
+
+    .info-text {
+        top: calc(100% + 0.6vh);
+    }
+}
+
+/* As wide as the menu (left and right are those of .menu-grid) */
+.info-text,
+.popup {
     position: absolute;
     left: 0;
     right: 0;
@@ -997,6 +1073,11 @@ body.dragging #board td {
     border-radius: 0.5vh;
     color: #ccc;
     font-size: 1.4vh;
+    line-height: 1.4;
+}
+
+.info-text {
+    display: none;
 }
 
 /* Next to the board: left of the buttons, over the board */
@@ -1022,7 +1103,7 @@ label:has(.info-icon:hover, .info-icon:focus-visible, .info-icon.open) + .info-t
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin: 1.2vh 0 2vh;
+    margin: 1.2vh 0 0;
 }
 
 #ng-ruleset-name {
@@ -1098,7 +1179,7 @@ button.ruleset-title {
     align-items: start;
 }
 
-.menu-grid .difficulty input,
+:is(.menu-grid, .popup) .difficulty input,
 #player-names .difficulty input {
     margin: 0;
 }
@@ -1108,15 +1189,35 @@ button.ruleset-title {
     display: flex;
     justify-content: space-between;
     align-items: center;
-    margin-top: 2vh;
     cursor: pointer;
 }
 
-.switch .info-icon {
-    position: relative;
-    top: -0.1vh;
-    right: 0;
-    margin-left: 0.4vh;
+.switch > span {
+    display: flex;
+    align-items: center;
+}
+
+/* The cogwheel after the name of a switch */
+.cog {
+    display: grid;
+    place-items: center;
+    min-width: 0;
+    width: 3vh;
+    height: 3vh;
+    margin-left: 0.6vh;
+    padding: 0;
+    background: none;
+    color: #8a99b0;
+
+    svg {
+        width: 2.2vh;
+        height: 2.2vh;
+    }
+}
+
+.cog:hover,
+.analysis.open .cog {
+    color: white;
 }
 
 .switch input {
@@ -1189,12 +1290,12 @@ button.ruleset-title {
     margin-bottom: 3px;
 }
 
-/* The number of simulations or positions: next to the Elo in the menu, above the slider next to the board */
+/* The number of simulations or positions: next to the Elo, or above the slider for the players next to the board */
 .count {
     color: #999;
 }
 
-.menu-grid .slider .count {
+:is(.menu-grid, .popup) .slider .count {
     display: none;
 }
 
@@ -1286,10 +1387,8 @@ button.ruleset-title {
         margin: 0 0 1vh;
     }
 
-    .info-text {
-        bottom: calc(100% + 1vh);
+    .popup {
         width: 44vh;
-        line-height: 1.4;
     }
 }
 
@@ -1570,10 +1669,39 @@ button.ruleset-title {
         font-size: 13px;
     }
 
-    #play-options .info-text {
+    /* In the Settings panel the popup is below its switch: there may be no room above */
+    #play-options .popup {
         bottom: auto;
         width: auto;
-        z-index: 40;
+    }
+
+    .analysis {
+        position: relative;
+    }
+
+    .cog {
+        flex: none;
+        width: 28px;
+        height: 28px;
+        margin-left: 4px;
+
+        svg {
+            width: 17px;
+            height: 17px;
+        }
+    }
+
+    .popup {
+        padding: 8px 10px;
+        font-size: 12px;
+
+        .ai-choices {
+            margin: 8px 0;
+
+            label {
+                font-size: 12px;
+            }
+        }
     }
 
     /* One switch per line */
@@ -1660,7 +1788,26 @@ button.ruleset-title {
     }
 
     #ng-rules {
-        margin: 8px 0 12px;
+        margin: 8px 0 0;
+    }
+
+    /* Only the lines: there is no room for the titles */
+    .menu-heading {
+        height: 1px;
+        margin: 10px 0;
+        overflow: hidden;
+        font-size: 0;
+        gap: 0;
+    }
+
+    .panel-title + .menu-heading {
+        display: none;
+    }
+
+    /* For the players of the menu, the count is always below the Elo: next to it there is no room for a
+       long one, and the slider would move when it gets longer */
+    .menu-grid > div:not(.analysis) .count {
+        flex-basis: 100%;
     }
 
     #rulesScreen .panel-content {
@@ -1696,7 +1843,6 @@ button.ruleset-title {
     }
 
     .switch {
-        margin-top: 12px;
         font-size: 12px;
     }
 
