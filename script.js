@@ -20,22 +20,151 @@ const PIECE_CLASSES = { [ATTACKER]: 'attacker', [DEFENDER]: 'defender', [KING]: 
 const KEEP_BOARDS = 32;
 // The rule set a new game of each board size starts with: one that both AIs can play
 const DEFAULT_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
-// Display names of the rule sets, and the defenders' share of wins in human games on
-// aagenielsen.dk (a draw counts half; RULESETS.md in the training code)
+// The board size the menu has selected on the first visit
+const DEFAULT_SIZE = 11;
+// The rule sets in words, for the screen where they are chosen: the main one of each board size
+// first. `points` says what is special about the rules, or how they differ from the rules `like`.
+// `defenders` is the defenders' share of wins in human games on aagenielsen.dk (a draw counts half;
+// RULESETS.md in the training code).
 const RULESET_INFO = {
-    brandubh_2: { title: 'Brandubh 2', defenders: '62 % of 2,318' },
-    brandubh_1: { title: 'Brandubh 1', defenders: '57 % of 926' },
-    walker_brandubh: { title: "Walker's Brandubh", defenders: '55 % of 468' },
-    brandubh_2_5w: { title: 'Brandubh 2.5W', defenders: '59 % of 354' },
-    sami_tablut: { title: 'Sami Tablut', defenders: '49 % of 966' },
-    sami_tablut_2026: { title: 'Sami Tablut 2026', defenders: '54 % of 230' },
-    sea_battle_9x9: { title: 'Sea Battle', defenders: '51 % of 352' },
-    market_hnefatafl: { title: 'Market Hnefatafl', defenders: '46 % of 222' },
-    copenhagen: { title: 'Copenhagen Hnefatafl', defenders: '58 % of 13,640 (52 % among top players)' },
-    historical_lewis: { title: 'Historical Hnefatafl, Lewis cross', defenders: '52 % of 664' },
-    historical_bell: { title: 'Historical Hnefatafl, Bell', defenders: '51 % of 314' },
-    simple_tafl: { title: 'Simple Tafl', defenders: '50 % of 142' },
-    fetlar: { title: 'Fetlar Hnefatafl', defenders: '59 % of 1,564' },
+    brandubh_2_5w: {
+        title: 'Brandubh 2.5W', source: 'Draft of February 2026.',
+        defenders: '59 % of 354 human games',
+        points: [
+            'The defenders move first. They win when the king reaches a corner.',
+            'The king is captured between two attackers, or an attacker and a corner, but on ' +
+                'the throne only from all four sides.',
+            'Only the king may cross the throne.',
+            'The attackers also win when no defender can reach the board edge any more.',
+            'They also win when a position occurs for the fifth time.',
+        ],
+    },
+    brandubh_2: {
+        title: 'Brandubh 2', source: 'World Tafl Federation, 2020. The most played 7×7 rules.',
+        defenders: '62 % of 2,318 human games',
+        like: 'brandubh_2_5w',
+        points: [
+            'The attackers move first.',
+            'All pieces may cross the empty throne.',
+            'The attackers win already when a position occurs for the third time.',
+        ],
+    },
+    brandubh_1: {
+        title: 'Brandubh 1', source: 'Played on aagenielsen.dk, 2015–2020.',
+        defenders: '57 % of 926 human games',
+        like: 'brandubh_2_5w',
+        points: [
+            'The attackers move first.',
+            'Next to the throne, the king is captured only from the three other sides.',
+            'All pieces may cross the empty throne.',
+            'The attackers win already when a position occurs for the third time.',
+        ],
+    },
+    walker_brandubh: {
+        title: "Walker's Brandubh", source: '2011, as played on aagenielsen.dk.',
+        defenders: '55 % of 468 human games',
+        like: 'brandubh_2_5w',
+        points: [
+            'The attackers move first.',
+            'The king is captured on the throne in the same way as everywhere else.',
+            'The throne does not help to capture pieces, and all pieces may cross it when it ' +
+                'is empty.',
+            'The attackers win already when a position occurs for the third time.',
+        ],
+    },
+    sami_tablut: {
+        title: 'Sami Tablut', source: 'World Tafl Federation championship 2022–2025.',
+        defenders: '49 % of 966 human games',
+        points: [
+            'The defenders move first. They win when the king reaches any square on the board ' +
+                'edge.',
+            'The king is captured between two attackers. On the throne it takes all four ' +
+                'sides, and next to the throne the three other sides.',
+            'The attackers also win when no defender can reach the board edge any more.',
+        ],
+    },
+    sami_tablut_2026: {
+        title: 'Sami Tablut 2026', source: 'World Tafl Federation championship 2026.',
+        defenders: '54 % of 230 human games',
+        like: 'sami_tablut',
+        points: [
+            'The attackers may not cross the throne.',
+            'The empty throne does not help to capture defenders.',
+        ],
+    },
+    market_hnefatafl: {
+        title: 'Market Hnefatafl', source: "The beginners' version of Sami Tablut.",
+        defenders: '46 % of 222 human games',
+        like: 'sami_tablut',
+        points: [
+            'There is no throne: the centre is an ordinary square.',
+            'The king is captured between two attackers everywhere.',
+            'The attackers do not win by surrounding all defenders.',
+        ],
+    },
+    sea_battle_9x9: {
+        title: 'Sea Battle', source: 'Nielsen setup.', defenders: '51 % of 352 human games',
+        points: [
+            'It has its own starting position, and the attackers move first.',
+            'The defenders win when the king reaches any square on the board edge.',
+            'The king is captured only from all four sides, and he takes no part in captures ' +
+                'himself.',
+            'There is no throne: the centre is an ordinary square.',
+            'The attackers also win when no defender can reach the board edge any more.',
+        ],
+    },
+    copenhagen: {
+        title: 'Copenhagen Hnefatafl',
+        source: 'World Tafl Federation, 2012. The most played 11×11 rules.',
+        defenders: '58 % of 13,640 human games (52 % among top players)',
+        points: [
+            'The attackers move first. The defenders win when the king reaches a corner.',
+            'The king is captured only from all four sides (next to the throne from the three ' +
+                'other sides), and never on the board edge.',
+            'Shieldwall: a whole row of pieces along the board edge can be captured at once.',
+            'Exit fort: the defenders also win when the king is on the board edge, can still ' +
+                'move, and is walled in by defenders that can never be captured.',
+            'The attackers also win when no defender can reach the board edge any more.',
+        ],
+    },
+    fetlar: {
+        title: 'Fetlar Hnefatafl', source: '2007.', defenders: '59 % of 1,564 human games',
+        like: 'copenhagen',
+        points: [
+            'There is no shieldwall.',
+            'There is no exit fort.',
+            'The game is a draw when a position occurs for the third time (in Copenhagen the ' +
+                'attackers win).',
+        ],
+    },
+    historical_lewis: {
+        title: 'Historical Hnefatafl, Lewis cross',
+        source: 'Tawlbwrdd. World Tafl Federation championship since 2023.',
+        defenders: '52 % of 664 human games',
+        points: [
+            'It has its own starting position, and the defenders move first.',
+            'The defenders win when the king reaches any square on the board edge.',
+            'The king is captured between two attackers. On the throne it takes all four ' +
+                'sides, and next to the throne the three other sides.',
+            'There is no shieldwall and no exit fort.',
+            'The attackers also win when no defender can reach the board edge any more.',
+        ],
+    },
+    historical_bell: {
+        title: 'Historical Hnefatafl, Bell', source: 'Tawlbwrdd.',
+        defenders: '51 % of 314 human games',
+        like: 'historical_lewis',
+        points: ['It has another starting position.'],
+    },
+    simple_tafl: {
+        title: 'Simple Tafl', source: 'A simple version of the historical rules.',
+        defenders: '50 % of 142 human games',
+        like: 'historical_lewis',
+        points: [
+            'There is no throne: the centre is an ordinary square.',
+            'The king is captured between two attackers everywhere.',
+        ],
+    },
 };
 // Logarithmic steps for the play and analysis simulation sliders (1 evaluates the root with the
 // network once, choosing moves from its priors without looking ahead)
@@ -61,8 +190,8 @@ const boardWrap = $('board-wrap');
 const boardEl = $('board');
 
 const app = {
-    size: 7,
-    rules: RULESETS[DEFAULT_RULESETS[7]],
+    size: DEFAULT_SIZE,
+    rules: RULESETS[DEFAULT_RULESETS[DEFAULT_SIZE]],
     game: null,
     history: [],          // [{game, lastMove}] before each move, for undo
     lastMove: null,
@@ -529,29 +658,39 @@ function undo() {
 // Board display and input
 // ----------------------------------------------------------------------------------------------
 
-function buildBoard() {
-    const N = app.size;
-    const { isCorner, throneSq } = app.game;  // corners only where the king escapes to one
-    boardWrap.style.setProperty('--n', N);
-    boardEl.innerHTML = '';
-    app.cells = [];
+/** Fill a table body with the squares and pieces of a game; returns {td, piece} for each square. */
+function drawSquares(tbody, game) {
+    const { N, isCorner, throneSq } = game;  // corners only where the king escapes to one
+    const cells = [];
+    tbody.innerHTML = '';
     for (let r = 0; r < N; r++) {
         const tr = document.createElement('tr');
         for (let c = 0; c < N; c++) {
             const sq = r * N + c;
             const td = document.createElement('td');
-            td.dataset.sq = sq;
             td.classList.add((r + c) % 2 === 0 ? 'light' : 'dark');
             if (isCorner[sq]) td.classList.add('corner');
             if (sq === throneSq) td.classList.add('throne');
-            td.title = Tafl.squareName(N, sq);
             const piece = document.createElement('span');
             piece.className = 'piece';
+            piece.textContent = PIECE_GLYPHS[game.board[sq]] || '';
             td.appendChild(piece);
             tr.appendChild(td);
-            app.cells.push({ td, piece });
+            cells.push({ td, piece });
         }
-        boardEl.appendChild(tr);
+        tbody.appendChild(tr);
+    }
+    return cells;
+}
+
+/** The board of the current game, with its coordinates. */
+function buildBoard() {
+    const N = app.size;
+    boardWrap.style.setProperty('--n', N);
+    app.cells = drawSquares(boardEl, app.game);
+    for (let sq = 0; sq < app.cells.length; sq++) {
+        app.cells[sq].td.dataset.sq = sq;
+        app.cells[sq].td.title = Tafl.squareName(N, sq);
     }
     const ranks = $('board-ranks');
     const files = $('board-files');
@@ -1246,14 +1385,6 @@ function offerPlayerTypes(select, rules, type) {
     return type;
 }
 
-/** The same for an eval bar menu. */
-function offerEvalModes(select, rules, mode) {
-    const hasMinimax = offerMinimax(select, rules, 'Minimax');
-    if (mode === 'minimax' && !hasMinimax) mode = 'nn-mcts';
-    select.value = mode;
-    return mode;
-}
-
 /** Enable a menu's Minimax option if Minimax plays these rules, else say in it which ones it plays. */
 function offerMinimax(select, rules, label) {
     const name = MINIMAX_RULESETS[rules.board_size];
@@ -1268,7 +1399,8 @@ function updatePlayerOptions() {
         app.players[side].type = offerPlayerTypes($(`${side}-type`), app.rules, app.players[side].type);
         updateDifficultyVisibility(side);
     }
-    app.evalMode = offerEvalModes($('eval-mode-select'), app.rules, app.evalMode);
+    offerMinimax($('eval-mode-select'), app.rules, 'Minimax');
+    $('eval-mode-select').value = app.evalMode;
 }
 
 function updateDifficultyVisibility(side) {
@@ -1304,10 +1436,27 @@ function closePanels() {
 // Nothing in it changes the game being played; "Start game" starts a new one with its choices.
 
 const newGameForm = {
-    size: () => Number($('ng-variant').value),
-    rules: () => RULESETS[$('ng-ruleset').value],
-    model: () => findModel($('ng-model').value),
+    rules: app.rules,
+    // A network chosen in the Settings panel stays until the rules change
+    model: () => (app.model && newGameForm.rules.name === app.rules.name ? app.model : defaultModelFor(newGameForm.rules)),
 };
+
+/** The pictures of the board sizes: each shows the start of the rule set its size starts with. */
+function drawBoardChoices() {
+    for (const label of document.querySelectorAll('#ng-size label')) {
+        const size = label.querySelector('input').value;
+        drawSquares(label.querySelector('tbody'), new TaflGame(RULESETS[DEFAULT_RULESETS[size]]));
+    }
+}
+
+/** A radio button of the menu's players: group 'player' (human, machine) or 'ai' (minimax, mcts). */
+const playerRadio = (side, group, value) => document.querySelector(`input[name="ng-${side}-${group}"][value="${value}"]`);
+
+/** The player the menu has chosen for a side: 'human', 'minimax' or 'mcts'. */
+function menuPlayerType(side) {
+    if (playerRadio(side, 'player', 'human').checked) return 'human';
+    return playerRadio(side, 'ai', 'minimax').checked ? 'minimax' : 'mcts';
+}
 
 const menuIsOpen = () => !$('menuText').classList.contains('hidden');
 
@@ -1317,17 +1466,17 @@ function openMenu() {
         app.paused = true;
         invalidate();  // stop the AI and the analysis
     }
-    $('ng-variant').value = String(app.size);
-    fillRulesetSelect(app.size, app.rules);
-    fillModelSelect($('ng-model'), app.size, app.model || defaultModelFor(app.rules));
+    document.querySelector(`#ng-size input[value="${app.size}"]`).checked = true;
+    newGameForm.rules = app.rules;
     for (const side of SIDES) {
         const p = app.players[side];
-        $(`ng-${side}-type`).value = p.type;
+        playerRadio(side, 'player', p.type === 'human' ? 'human' : 'machine').checked = true;
+        if (p.type !== 'human') playerRadio(side, 'ai', p.type).checked = true;
         setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, p.simsBySize[app.size]);
         setMinimaxSlider(`ng-${side}-positions`, `ng-${side}-positions-value`, p.minimaxLevel);
     }
-    $('ng-eval-mode').value = app.evalMode;
-    $('ng-policy-mode').value = app.policyMode;
+    $('ng-eval').checked = app.evalMode !== 'off';
+    $('ng-suggestions').checked = app.policyMode !== 'off';
     updateMenuOptions();
     updateMenuNotes();
     // Before the first game there is nothing to go back to
@@ -1346,63 +1495,107 @@ function closeMenu() {
     onPositionChanged();
 }
 
-/** The players and the eval bar the menu offers for its rule set; keeps what is chosen where it can. */
+/** The players the menu offers for its rule set; keeps what is chosen where it can. */
 function updateMenuOptions() {
-    const rules = newGameForm.rules();
+    const rules = newGameForm.rules;
+    const hasMinimax = rules.name === MINIMAX_RULESETS[rules.board_size];
+    const hasModel = modelsForSize(rules.board_size).length > 0 && client !== null;
     for (const side of SIDES) {
-        const type = offerPlayerTypes($(`ng-${side}-type`), rules, $(`ng-${side}-type`).value);
+        const minimax = playerRadio(side, 'ai', 'minimax');
+        const mcts = playerRadio(side, 'ai', 'mcts');
+        minimax.disabled = !hasMinimax;
+        mcts.disabled = !hasModel;
+        $(`ng-${side}-minimax-info`).textContent = 'A Minimax alpha-beta pruning engine, inspired by the chess engine Stockfish. ' +
+            'It judges positions with a small and fast neural network, allowing it to look many moves ahead. ' +
+            "Minimax is a more rigid algorithm, that tries to find a move that cannot be refuted by the opponent, " +
+            "assuming 'perfect' play. Its pruning algorithm discards refuted lines as early as possible.";
+        $(`ng-${side}-mcts-info`).textContent = 'A Monte Carlo Tree Search (MCTS) engine, inspired by AlphaZero, ' +
+            'and trained on millions of games played against itself. ' +
+            'A large neural network both decides what moves look promising to explore next, and judges the outcomes. ' +
+            "It employs a far more expensive neural network than the Minimax engine. " +
+            "It can therefore only evaluate some thousands of new positions per second, " +
+            "relying instead on the positions it chooses to explore being the more critical ones. " +
+            "Unlike Minimax, which disregards a move from a single refutation far into the future, " +
+            "MCTS tries out moves in a more dynamic fashion, and picks the one that looked best 'on average'. " +
+            "This is closer to how a human would play a game than Minimax.";
+        // The other AI replaces one that cannot play these rules; without any, a human plays
+        if (!hasMinimax && hasModel) mcts.checked = true;
+        if (!hasModel && hasMinimax) minimax.checked = true;
+        playerRadio(side, 'player', 'machine').disabled = !hasMinimax && !hasModel;
+        if (!hasMinimax && !hasModel) playerRadio(side, 'player', 'human').checked = true;
+        const type = menuPlayerType(side);
+        $(`ng-${side}-ai`).classList.toggle('hidden', type === 'human');
         $(`ng-${side}-mcts`).classList.toggle('hidden', type !== 'mcts');
         $(`ng-${side}-minimax`).classList.toggle('hidden', type !== 'minimax');
     }
-    offerEvalModes($('ng-eval-mode'), rules, $('ng-eval-mode').value);
 }
 
 function startGameFromMenu() {
     for (const side of SIDES) {
         const p = app.players[side];
-        p.type = $(`ng-${side}-type`).value;
-        p.simsBySize[newGameForm.size()] = readSimSlider(`ng-${side}-sims`);
+        p.type = menuPlayerType(side);
+        p.simsBySize[newGameForm.rules.board_size] = readSimSlider(`ng-${side}-sims`);
         p.minimaxLevel = Number($(`ng-${side}-positions`).value);
     }
-    app.evalMode = $('ng-eval-mode').value;
-    app.policyMode = $('ng-policy-mode').value;
+    // The menu only turns them on and off. MCTS scores every move and knows all rule sets; one search feeds both
+    app.evalMode = $('ng-eval').checked ? 'nn-mcts' : 'off';
+    app.policyMode = $('ng-suggestions').checked ? 'nn-mcts' : 'off';
     $('menuText').classList.add('hidden');
     app.started = true;
     app.paused = false;
-    newGame(newGameForm.rules(), newGameForm.model());
+    newGame(newGameForm.rules, newGameForm.model());
 }
 
-function fillRulesetSelect(size, selected) {
-    const select = $('ng-ruleset');
-    select.innerHTML = '';
-    for (const rules of Object.values(RULESETS)) {
-        if (rules.board_size !== size) continue;
-        const option = document.createElement('option');
-        option.value = rules.name;
-        option.textContent = rulesetTitle(rules);
-        select.appendChild(option);
+/** The screen with the rule sets of the menu's board size, each as a card; a click chooses one. */
+function openRulesScreen() {
+    const size = newGameForm.rules.board_size;
+    $('rules-screen-title').textContent = `Rules for the ${size}×${size} board`;
+    const list = $('ruleset-list');
+    list.innerHTML = '';
+    for (const [name, info] of Object.entries(RULESET_INFO)) {
+        if (RULESETS[name].board_size !== size) continue;
+        const card = document.createElement('div');
+        card.className = 'ruleset-card';
+        card.dataset.ruleset = name;
+        card.classList.toggle('chosen', name === newGameForm.rules.name);
+        card.innerHTML = `
+            <table class="squares small" aria-hidden="true"><tbody></tbody></table>
+            <div>
+                <button class="ruleset-title">${info.title}</button>
+                ${info.like ? `<div>Like ${RULESET_INFO[info.like].title}, except:</div>` : ''}
+                <ul>${info.points.map(point => `<li>${point}</li>`).join('')}</ul>
+                <div class="hint">${info.source} Defenders win ${info.defenders}.</div>
+            </div>`;
+        drawSquares(card.querySelector('tbody'), new TaflGame(RULESETS[name]));
+        card.addEventListener('click', () => {
+            chooseMenuRules(RULESETS[name]);
+            $('rulesScreen').classList.add('hidden');
+        });
+        list.appendChild(card);
     }
-    select.value = selected && selected.board_size === size ? selected.name : DEFAULT_RULESETS[size];
+    $('rulesScreen').classList.remove('hidden');
+    $('rulesScreen').scrollTop = 0;
 }
 
+/** Set the menu to these rules. */
+function chooseMenuRules(rules) {
+    newGameForm.rules = rules;
+    updateMenuOptions();
+    updateMenuNotes();
+}
+
+/** The name of the menu's rules, and a warning if MCTS cannot play them or was not trained with them. */
 function updateMenuNotes() {
-    const rules = newGameForm.rules();
+    const rules = newGameForm.rules;
     const model = newGameForm.model();
-    const info = RULESET_INFO[rules.name];
-    $('ng-ruleset-note').textContent = `${rules.description}: ${rulesSummary(rules)}.` +
-        (info ? ` Defenders win ${info.defenders} human games.` : '');
-    // Short, so the menu fits on a phone: the network and its search settings are in the Settings
-    // panel. The line above the board, which tells of the errors, is behind the menu.
-    const diffs = model ? rulesDifferences(rules, model.rules) : [];
-    const note = model && model.note ? model.note : '';
-    $('ng-model-note').textContent = !client ? 'The AI cannot run here: the search worker could not start (open the page through a web server).'
-        : app.manifestError ? `The list of AI models could not be loaded (${app.manifestError}).`
-        : !model ? modelNote(null)
-        : diffs.length ? note : `Trained with these rules. ${note}`;
+    $('ng-ruleset-name').textContent = rulesetTitle(rules);
     const warning = $('ng-warning');
-    warning.classList.toggle('hidden', diffs.length === 0);
-    warning.textContent = diffs.length
-        ? `This model was trained with ${rulesetTitle(model.rules)} (${diffs.join(', ')}). It will play, but not as well.` : '';
+    warning.textContent = !client ? 'MCTS cannot run here: the search worker could not start (open the page through a web server).'
+        : app.manifestError ? `The list of MCTS networks could not be loaded (${app.manifestError}).`
+        : !model ? 'MCTS has no network for this board size.'
+        : !Tafl.rulesEqual(model.rules, rules) ? `MCTS was trained with ${rulesetTitle(model.rules)}. It plays these rules too, but not as well.`
+        : '';
+    warning.classList.toggle('hidden', warning.textContent === '');
 }
 
 // On phones the player and analysis menus move into the Settings panel, so the board, the players
@@ -1547,7 +1740,8 @@ function bindEvents() {
     });
     document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
-        if (menuIsOpen()) closeMenu();
+        if (!$('rulesScreen').classList.contains('hidden')) $('rulesScreen').classList.add('hidden');
+        else if (menuIsOpen()) closeMenu();
         else closePanels();
     });
     $('overlay').addEventListener('click', hideOverlay);
@@ -1555,30 +1749,26 @@ function bindEvents() {
     $('AI-eval').addEventListener('click', () => $('AI-eval').classList.toggle('show-outlook'));
     document.addEventListener('pointerdown', (event) => {
         if (!event.target.closest('#AI-eval')) $('AI-eval').classList.remove('show-outlook');
+        for (const icon of document.querySelectorAll('.info-icon.open')) {
+            if (icon !== event.target) icon.classList.remove('open');
+        }
     });
+    // The same for the "i" of Minimax and MCTS in the main menu
+    for (const icon of document.querySelectorAll('.info-icon')) {
+        icon.addEventListener('click', () => icon.classList.toggle('open'));
+    }
 
     // Main menu
-    $('ng-variant').addEventListener('change', () => {
-        const size = newGameForm.size();
-        fillRulesetSelect(size, null);
-        fillModelSelect($('ng-model'), size, defaultModelFor(newGameForm.rules()));
+    $('ng-size').addEventListener('change', (event) => {
+        const size = Number(event.target.value);
         for (const side of SIDES) {
             setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, app.players[side].simsBySize[size]);
         }
-        updateMenuOptions();
-        updateMenuNotes();
+        chooseMenuRules(RULESETS[DEFAULT_RULESETS[size]]);
     });
-    $('ng-ruleset').addEventListener('change', () => {
-        // Switch to a model trained with these rules if there is one; else keep the chosen model
-        const rules = newGameForm.rules();
-        const model = defaultModelFor(rules);
-        if (model && Tafl.rulesEqual(model.rules, rules)) $('ng-model').value = model.id;
-        updateMenuOptions();
-        updateMenuNotes();
-    });
-    $('ng-model').addEventListener('change', updateMenuNotes);
+    $('change-rules').addEventListener('click', openRulesScreen);
     for (const side of SIDES) {
-        $(`ng-${side}-type`).addEventListener('change', updateMenuOptions);
+        $(`ng-${side}`).addEventListener('change', updateMenuOptions);
         $(`ng-${side}-sims`).addEventListener('input', () => {
             const sims = readSimSlider(`ng-${side}-sims`);
             $(`ng-${side}-sims`).setAttribute('aria-valuetext', String(sims));
@@ -1650,6 +1840,7 @@ async function init() {
     const prefs = loadPrefs();
     applyPrefs(prefs);
     bindEvents();
+    drawBoardChoices();
     if (!client) showStatus('The search worker could not start; open the page through a web server (python3 serve.py).', true, 0);
     try {
         await loadManifest();
@@ -1659,7 +1850,7 @@ async function init() {
         showStatus(`Could not load the model list: ${error.message}`, true, 0);
     }
     // The page opens at the menu, set to the rules of the last game; the board behind shows them
-    setUpBoard(RULESETS[prefs.ruleset] || RULESETS[DEFAULT_RULESETS[7]]);
+    setUpBoard(RULESETS[prefs.ruleset] || app.rules);
     openMenu();
 }
 

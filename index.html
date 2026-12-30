@@ -4,14 +4,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Brandubh 2.5W</title>
+    <title>Copenhagen Hnefatafl</title>
     <link rel="stylesheet" href="styles.css">
     <link rel="icon" href="favicon.ico" type="image/x-icon">
 </head>
 
 <body>
     <div id="game-info">
-        <span id="variant-label">Brandubh 2.5W 7×7</span>
+        <span id="variant-label">Copenhagen Hnefatafl 11×11</span>
         <span id="rules-label"></span>
         <span id="model-label"></span>
         <div id="model-warning" class="hidden"></div>
@@ -20,7 +20,7 @@
 
     <div id="board-and-players">
         <div id="board-wrap">
-            <table id="board-table">
+            <table id="board-table" class="squares">
                 <tbody id="board"></tbody>
             </table>
             <div id="board-ranks" class="board-coords" aria-hidden="true"></div>
@@ -92,26 +92,57 @@
             <div class="panel-content pending">
                 <button id="menu-close" class="close-btn hidden" aria-label="Back to the game">✕</button>
                 <div class="panel-title">Main menu</div>
-                <label class="field">Board
-                    <select id="ng-variant">
-                        <option value="7">7×7 (Brandubh)</option>
-                        <option value="9">9×9 (Tablut)</option>
-                        <option value="11">11×11 (Hnefatafl)</option>
-                    </select>
-                </label>
-                <label class="field">Rules
-                    <select id="ng-ruleset"></select>
-                </label>
-                <div id="ng-ruleset-note" class="hint"></div>
+                <!-- One picture per board size, drawn by drawBoardChoices in script.js -->
+                <div id="ng-size" class="choices" role="radiogroup" aria-label="Board">
+                    <label>
+                        <input type="radio" name="ng-size" value="7">
+                        <table class="squares small" aria-hidden="true"><tbody></tbody></table>
+                        <span>7×7 <small>Brandubh</small></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="ng-size" value="9">
+                        <table class="squares small" aria-hidden="true"><tbody></tbody></table>
+                        <span>9×9 <small>Tablut</small></span>
+                    </label>
+                    <label>
+                        <input type="radio" name="ng-size" value="11" checked>
+                        <table class="squares small" aria-hidden="true"><tbody></tbody></table>
+                        <span>11×11 <small>Hnefatafl</small></span>
+                    </label>
+                </div>
+                <div id="ng-rules" class="hint">
+                    <span>Rules: <span id="ng-ruleset-name"></span></span>
+                    <button id="change-rules" class="small-btn">Change rules</button>
+                </div>
                 <div class="menu-grid">
-                    <div>
-                        <label class="field">Attackers (black)
-                            <select id="ng-attacker-type">
-                                <option value="human">Human</option>
-                                <option value="mcts">AI: NN + MCTS</option>
-                                <option value="minimax">AI: Minimax</option>
-                            </select>
-                        </label>
+                    <div id="ng-attacker">
+                        <div class="field">Attackers (black)</div>
+                        <div class="choices" role="radiogroup" aria-label="Attackers (black)">
+                            <label>
+                                <input type="radio" name="ng-attacker-player" value="human" checked>
+                                <svg aria-hidden="true"><use href="#human-icon"></use></svg>
+                                Human
+                            </label>
+                            <label>
+                                <input type="radio" name="ng-attacker-player" value="machine">
+                                <svg aria-hidden="true"><use href="#machine-icon"></use></svg>
+                                Machine
+                            </label>
+                        </div>
+                        <div id="ng-attacker-ai" class="choices ai-choices hidden" role="radiogroup" aria-label="Attackers (black): kind of machine">
+                            <label>
+                                <input type="radio" name="ng-attacker-ai" value="minimax">
+                                Minimax
+                                <button type="button" class="info-icon" aria-label="About Minimax" aria-describedby="ng-attacker-minimax-info">i</button>
+                            </label>
+                            <div id="ng-attacker-minimax-info" class="info-text" role="tooltip"></div>
+                            <label>
+                                <input type="radio" name="ng-attacker-ai" value="mcts" checked>
+                                MCTS
+                                <button type="button" class="info-icon" aria-label="About MCTS" aria-describedby="ng-attacker-mcts-info">i</button>
+                            </label>
+                            <div id="ng-attacker-mcts-info" class="info-text" role="tooltip"></div>
+                        </div>
                         <div id="ng-attacker-mcts" class="difficulty hidden">
                             <label for="ng-attacker-sims">Simulations: <span id="ng-attacker-sims-value">300</span></label>
                             <input type="range" id="ng-attacker-sims" min="0" max="7" step="1" value="5" list="sim-steps">
@@ -123,14 +154,34 @@
                             <div class="range-ends"><span>Easy</span><span>Hard</span></div>
                         </div>
                     </div>
-                    <div>
-                        <label class="field">Defenders (white)
-                            <select id="ng-defender-type">
-                                <option value="human">Human</option>
-                                <option value="mcts">AI: NN + MCTS</option>
-                                <option value="minimax">AI: Minimax</option>
-                            </select>
-                        </label>
+                    <div id="ng-defender">
+                        <div class="field">Defenders (white)</div>
+                        <div class="choices" role="radiogroup" aria-label="Defenders (white)">
+                            <label>
+                                <input type="radio" name="ng-defender-player" value="human" checked>
+                                <svg aria-hidden="true"><use href="#human-icon"></use></svg>
+                                Human
+                            </label>
+                            <label>
+                                <input type="radio" name="ng-defender-player" value="machine">
+                                <svg aria-hidden="true"><use href="#machine-icon"></use></svg>
+                                Machine
+                            </label>
+                        </div>
+                        <div id="ng-defender-ai" class="choices ai-choices hidden" role="radiogroup" aria-label="Defenders (white): kind of machine">
+                            <label>
+                                <input type="radio" name="ng-defender-ai" value="minimax">
+                                Minimax
+                                <button type="button" class="info-icon" aria-label="About Minimax" aria-describedby="ng-defender-minimax-info">i</button>
+                            </label>
+                            <div id="ng-defender-minimax-info" class="info-text" role="tooltip"></div>
+                            <label>
+                                <input type="radio" name="ng-defender-ai" value="mcts" checked>
+                                MCTS
+                                <button type="button" class="info-icon" aria-label="About MCTS" aria-describedby="ng-defender-mcts-info">i</button>
+                            </label>
+                            <div id="ng-defender-mcts-info" class="info-text" role="tooltip"></div>
+                        </div>
                         <div id="ng-defender-mcts" class="difficulty hidden">
                             <label for="ng-defender-sims">Simulations: <span id="ng-defender-sims-value">300</span></label>
                             <input type="range" id="ng-defender-sims" min="0" max="7" step="1" value="5" list="sim-steps">
@@ -143,32 +194,25 @@
                         </div>
                     </div>
                 </div>
-                <label class="field">AI model
-                    <select id="ng-model"></select>
-                </label>
-                <div id="ng-model-note" class="hint"></div>
-                <div id="ng-warning" class="warning hidden"></div>
                 <div class="menu-grid">
-                    <label class="field">Eval bar
-                        <select id="ng-eval-mode">
-                            <option value="off">Off</option>
-                            <option value="minimax">Minimax</option>
-                            <option value="nn">NN</option>
-                            <option value="nn-mcts">NN + MCTS</option>
-                        </select>
-                    </label>
-                    <label class="field">Move suggestions
-                        <select id="ng-policy-mode">
-                            <option value="off">Off</option>
-                            <option value="nn">NN (policy)</option>
-                            <option value="nn-mcts">NN + MCTS</option>
-                        </select>
-                    </label>
+                    <label class="switch">Eval bar <input type="checkbox" id="ng-eval" role="switch" checked></label>
+                    <label class="switch">Move suggestions <input type="checkbox" id="ng-suggestions" role="switch"></label>
                 </div>
+                <div id="ng-warning" class="warning hidden"></div>
                 <div class="panel-buttons">
                     <button id="ng-start" class="action-btn">Start game</button>
                     <button id="menu-back" class="info-btn hidden">Back to game</button>
                 </div>
+            </div>
+        </div>
+
+        <!-- The rule sets of the board size chosen in the main menu, over the menu (openRulesScreen in script.js) -->
+        <div id="rulesScreen" class="panel hidden">
+            <div class="panel-content">
+                <button class="close-btn" data-close="rulesScreen" aria-label="Back to the menu">✕</button>
+                <div id="rules-screen-title" class="panel-title"></div>
+                <div id="ruleset-list"></div>
+                <div class="hint">Once a game has started, "Help" shows all its rules.</div>
             </div>
         </div>
 
@@ -310,6 +354,24 @@
             </div>
         </div>
     </div>
+
+    <!-- The icons of the main menu, in the colour of the text around them -->
+    <svg class="hidden">
+        <symbol id="human-icon" viewBox="0 0 24 24">
+            <circle cx="12" cy="7" r="5"></circle>
+            <path d="M2.5 22 C2.5 16.5 6.5 14 12 14 S21.5 16.5 21.5 22 Z"></path>
+        </symbol>
+        <!-- A robot's head: the eyes and the mouth are holes in it -->
+        <symbol id="machine-icon" viewBox="0 0 24 24">
+            <circle cx="12" cy="2.8" r="1.8"></circle>
+            <rect x="11.2" y="4" width="1.6" height="4"></rect>
+            <rect x="0.8" y="12" width="2" height="5" rx="1"></rect>
+            <rect x="21.2" y="12" width="2" height="5" rx="1"></rect>
+            <path fill-rule="evenodd" d="M7 7 H17 A3 3 0 0 1 20 10 V19 A3 3 0 0 1 17 22 H7 A3 3 0 0 1 4 19 V10 A3 3 0 0 1 7 7 Z
+                M7 12.5 a1.9 1.9 0 1 0 3.8 0 a1.9 1.9 0 1 0 -3.8 0 Z M13.2 12.5 a1.9 1.9 0 1 0 3.8 0 a1.9 1.9 0 1 0 -3.8 0 Z
+                M8 17 H16 V18.6 H8 Z"></path>
+        </symbol>
+    </svg>
 
     <datalist id="sim-steps">
         <option value="0" label="1"></option>

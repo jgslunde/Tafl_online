@@ -189,7 +189,25 @@ async function main() {
         const count = (selector) => evaluate(`document.querySelectorAll('${selector}').length`);
         const highlight = (sq) => evaluate(`getComputedStyle(document.querySelector('#board td[data-sq="${sq}"]'), '::before').opacity`);
 
-        // --- Load: the main menu, set to Brandubh 2.5W (7x7) ---
+        // The board sizes in the menu are radio buttons with a picture each
+        const chosenSize = () => evaluate('[...document.querySelectorAll("#ng-size input:checked")].map(i => i.value).join()');
+        const chooseSize = (size) => click(`#ng-size input[value="${size}"]`);
+
+        // The rule sets are cards on a screen of their own, which "Change rules" opens
+        const rulesOffered = () => evaluate('[...document.querySelectorAll("#ruleset-list .ruleset-card")].map(c => c.dataset.ruleset).join()');
+        const chooseRules = async (name) => {
+            await click('#change-rules');
+            await click(`#ruleset-list [data-ruleset="${name}"]`);
+        };
+
+        // The players: human or machine, and for a machine Minimax or MCTS
+        const choosePlayer = async (side, type) => {
+            await click(`input[name="ng-${side}-player"][value="${type === 'human' ? 'human' : 'machine'}"]`);
+            if (type !== 'human') await click(`input[name="ng-${side}-ai"][value="${type}"]`);
+        };
+        const aiOffered = (type) => evaluate(`!playerRadio('defender', 'ai', '${type}').disabled`);
+
+        // --- Load: the main menu, set to Copenhagen (11x11) ---
         const menuOpen = () => evaluate('!document.getElementById("menuText").classList.contains("hidden")');
         const escape = () => evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
         const offered = (id, value) => evaluate(`!document.querySelector('#${id} option[value="${value}"]').disabled`);
@@ -202,34 +220,120 @@ async function main() {
         await screenshot('start_menu.png');
         await escape();
         check(await menuOpen(), 'Escape does not close it before the first game');
-        check(await evaluate('document.getElementById("ng-variant").value') === '7' && await evaluate('document.getElementById("ng-ruleset").value') === 'brandubh_2_5w',
-            'it offers Brandubh 2.5W on a 7x7 board first');
+        check(await chosenSize() === '11' && await evaluate('newGameForm.rules.name') === 'copenhagen',
+            'it offers Copenhagen on an 11x11 board first');
+        check(await evaluate('[...document.querySelectorAll("#ng-size tbody")].map(t => t.querySelectorAll("td").length).join()') === '49,81,121' &&
+            await evaluate('[...document.querySelectorAll("#ng-size tbody")].map(t => t.textContent.trim().length).join()') === '13,25,37',
+            'it shows the three boards with their pieces at the start');
+        const look = (size, what) => evaluate(`(() => { const label = document.querySelector('#ng-size input[value="${size}"]').parentElement; return ${what}; })()`);
+        const [px, py] = await look(7, '(() => { const r = label.querySelector("table").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
+        for (let i = 0; i < 2; i++) {
+            await mouse('mousePressed', px, py, 1);
+            await mouse('mouseReleased', px, py, 0);
+            check(await chosenSize() === '7' && await evaluate('newGameForm.rules.name') === 'brandubh_2_5w',
+                i === 0 ? 'a click on the 7x7 picture chooses it, with Brandubh 2.5W' : 'a second click does not undo the choice');
+        }
+        check(await look(7, 'getComputedStyle(label).borderColor') !== await look(11, 'getComputedStyle(label).borderColor') &&
+            await look(7, 'getComputedStyle(label.querySelector("table")).opacity') === '1' && await look(11, 'getComputedStyle(label.querySelector("table")).opacity') === '0.5',
+            'the chosen picture is highlighted, the others are dimmed');
+        await screenshot('start_menu_7.png');
+        // The players: two humans at first; "Machine" shows the kinds of machine and the strength
+        check(await evaluate('menuPlayerType("attacker") + menuPlayerType("defender")') === 'humanhuman' && await hidden('ng-attacker-ai') && await hidden('ng-defender-ai'),
+            'both sides are human at first, without a choice of machine');
+        const middle = (selector) => evaluate(`(() => { const r = document.querySelector('${selector}').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+        const clickOn = async (selector) => {
+            const [x, y] = await middle(selector);
+            await mouse('mousePressed', x, y, 1);
+            await mouse('mouseReleased', x, y, 0);
+        };
+        await clickOn('#ng-defender label:nth-child(2) svg');
+        check(await evaluate('menuPlayerType("defender")') === 'mcts' && !(await hidden('ng-defender-ai')) && !(await hidden('ng-defender-mcts')) && await hidden('ng-defender-minimax') &&
+            await evaluate('menuPlayerType("attacker")') === 'human' && await hidden('ng-attacker-ai'), 'a click on the machine icon of the defenders chooses MCTS for them only');
+        await clickOn('#ng-defender-ai label:nth-child(1)');
+        check(await evaluate('menuPlayerType("defender")') === 'minimax' && await hidden('ng-defender-mcts') && !(await hidden('ng-defender-minimax')) &&
+            await evaluate('menuPlayerType("attacker")') === 'human', 'the toggle below chooses Minimax, with its own strength');
+        check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), machine = box('#ng-defender label:nth-child(2)');
+            return [...document.querySelectorAll('#ng-defender-ai label')].map(l => l.getBoundingClientRect()).every(r => r.top >= machine.bottom && Math.abs(r.left - machine.left) < 1 && Math.abs(r.right - machine.right) < 1); })()`),
+            'Minimax and MCTS are right below "Machine"');
+        // The "i" of each: on hover, or after a click until the next click elsewhere; it does not choose
+        const infoShown = (type) => evaluate(`getComputedStyle(document.getElementById('ng-defender-${type}-info')).display !== 'none'`);
+        const mctsInfo = '#ng-defender-ai label:nth-of-type(2) .info-icon';
+        check(!(await infoShown('mcts')) && !(await infoShown('minimax')), 'the explanations are hidden at first');
+        await mouse('mouseMoved', ...await middle(mctsInfo), 0);
+        check(await infoShown('mcts') && !(await infoShown('minimax')) && (await evaluate('document.getElementById("ng-defender-mcts-info").innerText')).includes('AlphaZero'),
+            'pointing at the "i" of MCTS explains it');
+        check(await evaluate('Math.abs(document.getElementById("ng-defender-mcts-info").getBoundingClientRect().width - document.getElementById("ng-size").getBoundingClientRect().width) < 1'),
+            'the explanation is as wide as the menu');
+        await screenshot('start_menu_info.png');
+        await clickOn(mctsInfo);
+        await mouse('mouseMoved', 5, 5, 0);
+        check(await infoShown('mcts') && await evaluate('menuPlayerType("defender")') === 'minimax', 'after a click it stays, and MCTS is not chosen by it');
+        await mouse('mousePressed', 5, 5, 1);
+        await mouse('mouseReleased', 5, 5, 0);
+        check(!(await infoShown('mcts')), 'a click elsewhere hides it');
+        await screenshot('start_menu_machine.png');
+        await clickOn('#ng-defender label:nth-child(1) svg');
+        check(await evaluate('menuPlayerType("defender")') === 'human' && await hidden('ng-defender-ai') && await hidden('ng-defender-minimax'), 'a click on the human icon hides them again');
+        // The eval bar and the suggestions are switches
+        const switches = () => evaluate('document.getElementById("ng-eval").checked + "," + document.getElementById("ng-suggestions").checked');
+        check(await switches() === 'true,false', 'the eval bar is on at first, the move suggestions are off');
+        await clickOn('#ng-eval');
+        await clickOn('#ng-suggestions');
+        check(await switches() === 'false,true', 'a click turns each on or off');
+        await screenshot('start_menu_switches.png');
+        await clickOn('#ng-eval');
+        await clickOn('#ng-suggestions');
+        // The rules screen of each board size: the main rule set first, the others often as "Like ..., except"
+        const chosenCard = () => evaluate('document.querySelector("#ruleset-list .chosen").dataset.ruleset');
+        for (const [size, names] of [[11, 'copenhagen,fetlar,historical_lewis,historical_bell,simple_tafl'],
+            [9, 'sami_tablut,sami_tablut_2026,market_hnefatafl,sea_battle_9x9'], [7, 'brandubh_2_5w,brandubh_2,brandubh_1,walker_brandubh']]) {
+            await chooseSize(size);
+            check(await hidden('rulesScreen'), 'the rules screen is closed at first');
+            await click('#change-rules');
+            check(!(await hidden('rulesScreen')) && await rulesOffered() === names && await chosenCard() === names.split(',')[0],
+                `"Change rules" shows the rule sets of the ${size}x${size} board, the main one chosen`);
+            await screenshot(`rules_${size}.png`);
+            await escape();
+            check(await hidden('rulesScreen') && await menuOpen(), 'Escape goes back to the menu, not to the game');
+        }
+        check(await evaluate('Object.keys(RULESETS).sort().join() === Object.keys(RULESET_INFO).sort().join()'), 'every rule set is described');
+        check(await evaluate('Object.entries(RULESET_INFO).every(([name, info]) => !info.like || RULESETS[info.like].board_size === RULESETS[name].board_size)'),
+            'a rule set is only compared with one of the same board size');
+        await chooseSize(11);
+        await click('#change-rules');
+        check((await evaluate('document.querySelector("#ruleset-list [data-ruleset=fetlar]").innerText')).includes('Like Copenhagen Hnefatafl, except:'),
+            'Fetlar is described by its differences from Copenhagen');
+        const [fx, fy] = await evaluate('(() => { const r = document.querySelector("#ruleset-list [data-ruleset=fetlar] li").getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()');
+        await mouse('mousePressed', fx, fy, 1);
+        await mouse('mouseReleased', fx, fy, 0);
+        check(await hidden('rulesScreen') && await evaluate('newGameForm.rules.name') === 'fetlar' &&
+            await evaluate('document.getElementById("ng-ruleset-name").textContent') === 'Fetlar Hnefatafl', 'a click anywhere on a card chooses its rules and goes back to the menu');
+        await click('#change-rules');
+        check(await chosenCard() === 'fetlar', 'the screen marks the chosen rules');
+        await escape();
+        await chooseSize(7);
         // Minimax plays one rule set per board size; choosing other rules replaces it
-        const minimaxOffered = async () => await offered('ng-defender-type', 'minimax') && await offered('ng-eval-mode', 'minimax');
-        check(await offered('ng-defender-type', 'mcts') && await minimaxOffered() &&
-            await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_5w_line_200',
+        check(await aiOffered('mcts') && await aiOffered('minimax') &&
+            await evaluate('newGameForm.model().id') === 'brandubh_2_5w_line_200' && await hidden('ng-warning'),
             'it offers both AIs, with the Brandubh 2.5W network');
         check(await evaluate('document.getElementById("ng-attacker-positions-value").textContent') === '10K' &&
             await evaluate('document.getElementById("ng-defender-positions-value").textContent') === '10K', 'Minimax starts at 10,000 positions');
-        await setSelect('ng-ruleset', 'brandubh_2');
-        check(await evaluate('document.getElementById("ng-model").value') === 'brandubh_2_baseline_400', 'choosing Brandubh 2 chooses its network');
-        check(!(await minimaxOffered()) && (await evaluate('document.querySelector("#ng-defender-type option[value=minimax]").textContent')).includes('Brandubh 2.5W only'),
-            'it does not offer Minimax for Brandubh 2, and says which rules Minimax plays');
+        await chooseRules('brandubh_2');
+        check(await evaluate('newGameForm.model().id') === 'brandubh_2_baseline_400', 'choosing Brandubh 2 chooses its network');
+        check(!(await aiOffered('minimax')), 'it does not offer Minimax for Brandubh 2');
         for (const [size, own, other] of [[7, 'brandubh_2_5w', 'brandubh_1'], [9, 'sami_tablut', 'sami_tablut_2026'], [11, 'copenhagen', 'fetlar']]) {
-            await setSelect('ng-variant', size);
-            await setSelect('ng-ruleset', own);
-            check(await minimaxOffered(), `it offers Minimax for ${own}`);
-            await setSelect('ng-defender-type', 'minimax');
-            await setSelect('ng-eval-mode', 'minimax');
-            await setSelect('ng-ruleset', other);
-            check(!(await minimaxOffered()) && await evaluate('document.getElementById("ng-defender-type").value') === 'mcts' &&
-                await evaluate('document.getElementById("ng-eval-mode").value') === 'nn-mcts', `for ${other}, NN + MCTS replaces it`);
+            await chooseSize(size);
+            await chooseRules(own);
+            check(await aiOffered('minimax'), `it offers Minimax for ${own}`);
+            await choosePlayer('defender', 'minimax');
+            await chooseRules(other);
+            check(!(await aiOffered('minimax')) && await evaluate('menuPlayerType("defender")') === 'mcts', `for ${other}, MCTS replaces it`);
         }
-        await setSelect('ng-defender-type', 'human');
-        await setSelect('ng-variant', '7');
-        check(await evaluate('document.getElementById("ng-ruleset").value') === 'brandubh_2_5w', 'going back to the 7x7 board chooses Brandubh 2.5W again');
+        await choosePlayer('defender', 'human');
+        await chooseSize(7);
+        check(await evaluate('newGameForm.rules.name') === 'brandubh_2_5w', 'going back to the 7x7 board chooses Brandubh 2.5W again');
         // The moves below are played under Brandubh 2, where the attackers start
-        await setSelect('ng-ruleset', 'brandubh_2');
+        await chooseRules('brandubh_2');
         await click('#ng-start');
         await waitFor('app.started && app.rules.name === "brandubh_2"', 'the Brandubh 2 game');
         check(!(await menuOpen()) && await evaluate('app.cells.length') === 49,
@@ -304,15 +408,15 @@ async function main() {
         const minimaxWorkers = () => evaluate('Object.keys(minimax).sort().join()');
         for (const [size, rules] of [[7, 'brandubh_2_5w'], [9, 'sami_tablut'], [11, 'copenhagen']]) {
             await click('#menu-btn');
-            await setSelect('ng-variant', size);
-            await setSelect('ng-ruleset', rules);
-            await setSelect('ng-attacker-type', 'minimax');
-            await setSelect('ng-defender-type', 'minimax');
+            await chooseSize(size);
+            await chooseRules(rules);
+            await choosePlayer('attacker', 'minimax');
+            await choosePlayer('defender', 'minimax');
             await setRange('ng-attacker-positions', 6);  // 100,000
             await setRange('ng-defender-positions', 0);  // 100
-            await setSelect('ng-eval-mode', 'minimax');
             await screenshot(`minimax_menu_${size}.png`);
             await click('#ng-start');
+            await setSelect('eval-mode-select', 'minimax');
             await waitFor(`app.rules.name === "${rules}" && app.modelState === "ready"`, `the ${rules} game`, 60000);
             check(await evaluate('document.getElementById("attacker-minimax-value").textContent') === '100K' &&
                 await evaluate('document.getElementById("defender-minimax-value").textContent') === '100', 'the menus below the board show its strength');
@@ -351,7 +455,7 @@ async function main() {
         await setSelect('defender-type', 'human');
         await setSelect('eval-mode-select', 'nn-mcts');
         await click('#menu-btn');
-        await setSelect('ng-variant', '7');
+        await chooseSize(7);
         await click('#ng-start');
         check(await minimaxWorkers() === '', 'a game with other rules ends the Minimax workers of the last one');
         // A slow download: the page says so, and neither a restart nor a change of position starts it again
@@ -372,15 +476,36 @@ async function main() {
         await setSelect('attacker-type', 'human');
         await setSelect('eval-mode-select', 'nn-mcts');
 
+        // --- The switches of the menu: MCTS for the eval bar and the suggestions, also without a network for the rules ---
+        for (const [size, rules] of [[7, 'walker_brandubh'], [9, 'sea_battle_9x9'], [11, 'simple_tafl']]) {
+            await click('#menu-btn');
+            await chooseSize(size);
+            await chooseRules(rules);
+            check(!(await hidden('ng-warning')), `the menu warns that MCTS was not trained with ${rules}`);
+            if (await switches() === 'true,false') await click('#ng-suggestions');
+            await click('#ng-start');
+            await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ visits$/.test(document.getElementById("eval-detail").textContent) &&
+                document.querySelectorAll(".policy-overlay").length > 0`, `the eval bar and the suggestions under ${rules}`, 60000);
+            check(await evaluate('app.evalMode + "," + app.policyMode') === 'nn-mcts,nn-mcts', `with both switches on, MCTS evaluates ${rules} and suggests moves`);
+        }
+        await click('#menu-btn');
+        check(await switches() === 'true,true', 'the menu shows the switches as they are in the game');
+        await click('#ng-eval');
+        await click('#ng-suggestions');
+        await click('#ng-start');
+        await sleep(300);
+        check(await hidden('AI-eval') && await count('.policy-overlay') === 0 && await evaluate('app.analysisJobs.length') === 0,
+            'with both switches off there is no eval bar, no suggestion and no search');
+        await click('#menu-btn');
+        await click('#ng-eval');
+        await click('#ng-start');
+
         // --- Sami Tablut (9x9): defenders first, the king escapes to the edge ---
         await click('#menu-btn');
-        await setSelect('ng-variant', '9');
-        check(await evaluate('[...document.getElementById("ng-ruleset").options].map(o => o.value).join()') === 'sami_tablut,sami_tablut_2026,sea_battle_9x9,market_hnefatafl',
-            'the panel offers the four 9x9 rule sets');
-        await setSelect('ng-ruleset', 'sami_tablut_2026');
-        check((await evaluate('document.getElementById("ng-ruleset-note").textContent')).includes('attackers cannot cross the throne'),
-            'the 2026 version of Sami Tablut says what is different');
-        await setSelect('ng-ruleset', 'sami_tablut');
+        await chooseSize(9);
+        await chooseRules('sami_tablut_2026');
+        check(await evaluate('document.getElementById("ng-ruleset-name").textContent') === 'Sami Tablut 2026', 'the menu names the chosen rules');
+        await chooseRules('sami_tablut');
         await click('#ng-start');
         await waitFor('app.rules.name === "sami_tablut"', 'the Sami Tablut game');
         check(await evaluate('app.game.currentPlayer') === 1 && await evaluate('app.cells.length') === 81, 'in Sami Tablut the defenders move first');
@@ -392,15 +517,15 @@ async function main() {
 
         // --- Copenhagen (11x11) with its network ---
         await click('#menu-btn');
-        await setSelect('ng-variant', '11');
-        check(await evaluate('document.getElementById("ng-ruleset").value') === 'copenhagen' &&
-            await evaluate('document.getElementById("ng-model").value') === await evaluate('app.defaults.copenhagen'),
+        await chooseSize(11);
+        check(await evaluate('newGameForm.rules.name') === 'copenhagen' &&
+            await evaluate('newGameForm.model().id') === await evaluate('app.defaults.copenhagen'),
             'an 11x11 game defaults to Copenhagen and its model');
         check(await evaluate('document.getElementById("ng-defender-sims").value') === '5' &&
             await evaluate('document.getElementById("ng-defender-sims-value").textContent') === '300',
             'the menu shows the simulations of the 11x11 board');
         // The players are chosen in the menu too: a human attacker against the network
-        await setSelect('ng-defender-type', 'mcts');
+        await choosePlayer('defender', 'mcts');
         check(!(await hidden('ng-defender-mcts')) && await hidden('ng-attacker-mcts'), 'the menu shows the strength of an AI player');
         await setRange('ng-defender-sims', 4);  // 100
         await click('#ng-start');
@@ -463,9 +588,9 @@ async function main() {
 
         // --- Fetlar with the Copenhagen model: the rules differ, so both places warn ---
         await click('#menu-btn');
-        await setSelect('ng-ruleset', 'fetlar');
+        await chooseRules('fetlar');
         const warning = await evaluate('document.getElementById("ng-warning").textContent');
-        check(!(await hidden('ng-warning')) && warning.includes('shieldwall') && warning.includes('exit fort'),
+        check(!(await hidden('ng-warning')) && warning.includes('trained with Copenhagen Hnefatafl'),
             'the panel warns that the model was trained with other rules');
         await screenshot('menu.png');
         await click('#ng-start');
@@ -513,15 +638,37 @@ async function main() {
             check(await fits(), `everything fits on a ${width}x${height} screen without scrolling`);
         }
         await screenshot('phone_small.png');
-        // The menu fits too, with an AI's strength showing; "Back to game" leaves the game as it was
+        // The menu fits too, with two machines, the MCTS warning and the longest name of a rule set
         await click('#menu-btn');
-        await setSelect('ng-attacker-type', 'mcts');
-        for (const [width, height] of [[390, 844], [375, 667], [360, 640]]) {
-            await phone(width, height);
-            check(await evaluate('(() => { const m = document.getElementById("menuText"); return m.scrollHeight <= m.clientHeight + 1; })()'),
-                `the menu fits on a ${width}x${height} screen without scrolling`);
+        for (const [rules, player] of [['copenhagen', 'minimax'], ['historical_lewis', 'mcts']]) {
+            await chooseRules(rules);
+            await choosePlayer('attacker', player);
+            await choosePlayer('defender', player);
+            for (const [width, height] of [[390, 844], [375, 667], [360, 640]]) {
+                await phone(width, height);
+                check(await evaluate('(() => { const m = document.getElementById("menuText"); return m.scrollHeight <= m.clientHeight + 1; })()'),
+                    `with ${rules} and ${player} players, the menu fits on a ${width}x${height} screen without scrolling`);
+                check(await evaluate(`(() => { const r = [...document.querySelectorAll('#ng-size label')].map(l => l.getBoundingClientRect());
+                    return r[0].top === r[2].top && r[0].right <= r[1].left && r[1].right <= r[2].left && r[0].left >= 0 && r[2].right <= document.querySelector('#menuText .panel-content').getBoundingClientRect().right; })()`),
+                    'the three boards are next to each other, inside the menu');
+            }
         }
+        await click('#change-rules');
+        check(await evaluate('(() => { const s = document.getElementById("rulesScreen"); return s.scrollWidth <= s.clientWidth; })()'),
+            'the rules screen fits the width of the phone');
+        check(await evaluate('[...document.querySelectorAll(".ruleset-card")].every(c => c.querySelector("button").getBoundingClientRect().top < c.getBoundingClientRect().top + 20)'),
+            'every title is beside its picture, not below it');
+        await screenshot('phone_rules.png');
+        await click('[data-close="rulesScreen"]');
+        // "Back to game" leaves the game as it was
+        await choosePlayer('attacker', 'minimax');
+        check(await evaluate(`[...document.querySelectorAll('#ng-attacker-ai label')].every(label => {
+            const name = document.createRange();
+            name.selectNodeContents([...label.childNodes].find(n => n.nodeType === 3 && n.textContent.trim()));
+            return name.getBoundingClientRect().right <= label.querySelector('.info-icon').getBoundingClientRect().left;
+        })`), 'on a phone the "i" does not cover the name of the AI');
         await screenshot('phone_menu.png');
+        await choosePlayer('attacker', 'mcts');  // "Back to game" must leave this change out
         await escape();
         check(!(await menuOpen()) && await evaluate('app.players.attacker.type') === 'human' && await evaluate('app.rules.name') === 'fetlar',
             'Escape goes back to the game, without the menu\'s changes');

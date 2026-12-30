@@ -62,11 +62,6 @@ body {
     flex-shrink: 0;
 }
 
-#board-table {
-    border-collapse: collapse;
-    border: none;
-}
-
 /* Chess-style file letters and rank numbers sitting outside the board without shrinking it */
 .board-coords {
     position: absolute;
@@ -347,9 +342,14 @@ button.small-btn {
     opacity: 1;
 }
 
-/* Board */
-#board td {
-    cursor: default;
+/* Squares and pieces, of the board and of the pictures in the main menu */
+.squares {
+    border-collapse: collapse;
+    border: none;
+    color: white;
+}
+
+.squares td {
     width: var(--cell);
     height: var(--cell);
     padding: 0;
@@ -358,29 +358,39 @@ button.small-btn {
     font-size: calc(var(--cell) * 0.5);
     line-height: 1;
     border: none;
+}
+
+.squares td.light {
+    background-color: #b58863;
+}
+
+.squares td.dark {
+    background-color: #e9c387;
+}
+
+.squares td.corner {
+    background-color: #7b7b7b;
+}
+
+.squares td.throne {
+    background-color: #8a6a4a;
+    box-shadow: inset 0 0 0 calc(var(--cell) * 0.08) #6f5236;
+}
+
+/* In the small pictures the pieces fill more of their squares, to be visible */
+.squares.small td {
+    font-size: calc(var(--cell) * 0.7);
+}
+
+/* Board */
+#board td {
+    cursor: default;
     transition: background-color 0.3s;
     position: relative;
     -webkit-tap-highlight-color: transparent;
     -webkit-touch-callout: none;
     -webkit-user-select: none;
     user-select: none;
-}
-
-#board td.light {
-    background-color: #b58863;
-}
-
-#board td.dark {
-    background-color: #e9c387;
-}
-
-#board td.corner {
-    background-color: #7b7b7b;
-}
-
-#board td.throne {
-    background-color: #8a6a4a;
-    box-shadow: inset 0 0 0 calc(var(--cell) * 0.08) #6f5236;
 }
 
 /* The last move: its two squares light up, stay lit briefly, then fade out (flashLastMove in script.js) */
@@ -657,7 +667,235 @@ body.dragging #board td {
     visibility: hidden;
 }
 
+/* A row of things to choose one from: each is a label with a radio button that is not shown */
+.choices {
+    display: flex;
+    gap: 1vh;
+}
+
+.choices label {
+    flex: 1 1 0;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 0.8vh;
+    border: 0.3vh solid #2d3540;
+    border-radius: 0.5vh;
+    color: #888;
+    text-align: center;
+    cursor: pointer;
+}
+
+.choices input {
+    position: absolute;
+    opacity: 0;
+    pointer-events: none;
+}
+
+.choices label:hover {
+    border-color: #5a6a82;
+}
+
+.choices label:has(input:checked) {
+    border-color: #8fb0e0;
+    background-color: #1a2332;
+    color: white;
+}
+
+.choices label:has(input:focus-visible) {
+    outline: 2px solid white;
+    outline-offset: 2px;
+}
+
+.choices label:has(input:disabled) {
+    border-color: #1c2128;
+    color: #4a4a4a;
+    cursor: default;
+}
+
+.choices svg {
+    width: 4vh;
+    height: 4vh;
+    margin-bottom: 0.4vh;
+    fill: currentColor;
+}
+
+/* The board sizes, as pictures at the same scale */
+#ng-size {
+    --cell: 1.1vh;
+    margin: 1.2vh 0;
+}
+
+#ng-size label {
+    flex: 1 1 auto;
+    justify-content: space-between;
+    white-space: nowrap;
+}
+
+#ng-size table {
+    margin: auto 0;
+    opacity: 0.5;
+}
+
+#ng-size label:hover table {
+    opacity: 0.8;
+}
+
+#ng-size label:has(input:checked) table {
+    opacity: 1;
+}
+
+#ng-size label > span {
+    margin-top: 0.4vh;
+}
+
+/* Minimax or MCTS: below "Machine", as wide as that button, and joined to it by a short line */
+.ai-choices {
+    display: block;
+    margin-left: calc(50% + 0.5vh);
+}
+
+.ai-choices::before {
+    content: '';
+    display: block;
+    width: 0.3vh;
+    height: 1vh;
+    margin: 0 auto;
+    background-color: #8fb0e0;
+}
+
+.ai-choices label {
+    margin-bottom: 0.6vh;
+    padding: 0.4vh;
+}
+
+/* The "i" in the corner of a button. Its text shows on hover, on keyboard focus, and after a click
+   (for touch screens), right below the button and over what follows */
+.info-icon {
+    position: absolute;
+    top: 0.4vh;
+    right: 0.4vh;
+    min-width: 0;
+    width: 1.7vh;
+    height: 1.7vh;
+    padding: 0;
+    border-radius: 50%;
+    background-color: #4a5a72;
+    color: white;
+    font-size: 1.2vh;
+    font-weight: bold;
+    line-height: 1;
+    cursor: help;
+}
+
+.info-icon:hover,
+.info-icon.open {
+    background-color: #8fb0e0;
+    color: black;
+}
+
+/* A larger area to tap than the "i" itself */
+.info-icon::after {
+    content: '';
+    position: absolute;
+    inset: -5px;
+}
+
+/* As wide as the menu (left and right are those of .menu-grid) */
+.info-text {
+    display: none;
+    position: absolute;
+    left: 0;
+    right: 0;
+    z-index: 30;
+    padding: 1.2vh 1.6vh;
+    background-color: #10141c;
+    border: 1px solid #8fb0e0;
+    border-radius: 0.5vh;
+    color: #ccc;
+    font-size: 1.4vh;
+}
+
+label:has(.info-icon:hover, .info-icon:focus-visible, .info-icon.open) + .info-text {
+    display: block;
+}
+
+/* The rules of the next game, below the board sizes */
+#ng-rules {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin: 1.2vh 0 2vh;
+}
+
+#ng-ruleset-name {
+    color: white;
+    font-weight: bold;
+}
+
+/* The rule sets of a board size, each a card with its starting position. The screen covers the menu. */
+#rulesScreen {
+    position: fixed;
+    background-color: black;
+}
+
+#rulesScreen .panel-content {
+    width: 72vh;
+    margin: auto 0;
+}
+
+.ruleset-card {
+    --cell: 1.1vh;
+    display: grid;
+    grid-template-columns: calc(var(--cell) * 11) 1fr;
+    column-gap: 2vh;
+    align-items: start;
+    margin-bottom: 1vh;
+    padding: 1.2vh;
+    border: 0.3vh solid #2d3540;
+    border-radius: 0.5vh;
+    font-size: 1.7vh;
+    cursor: pointer;
+}
+
+.ruleset-card table {
+    justify-self: center;
+}
+
+.ruleset-card ul {
+    margin: 0.3vh 0;
+    padding-left: 2.2vh;
+}
+
+.ruleset-card:hover {
+    border-color: #5a6a82;
+}
+
+.ruleset-card.chosen {
+    border-color: #8fb0e0;
+    background-color: #1a2332;
+}
+
+.ruleset-card.chosen .ruleset-title::after {
+    content: ' (selected)';
+    color: #8fb0e0;
+    font-weight: normal;
+}
+
+button.ruleset-title {
+    height: auto;
+    padding: 0;
+    background: none;
+    color: white;
+    font-size: 1.9vh;
+    font-weight: bold;
+    text-align: left;
+    white-space: normal;
+}
+
 .menu-grid {
+    position: relative;
     display: grid;
     grid-template-columns: 1fr 1fr;
     column-gap: 2.5vh;
@@ -666,6 +904,52 @@ body.dragging #board td {
 
 .menu-grid .difficulty input {
     margin: 0;
+}
+
+/* On and off: a label with a checkbox that looks like a sliding switch */
+.switch {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-top: 2vh;
+    cursor: pointer;
+}
+
+.switch input {
+    appearance: none;
+    flex: none;
+    width: 4.4vh;
+    height: 2.4vh;
+    margin: 0;
+    padding: 0.3vh;
+    border-radius: 1.2vh;
+    background-color: #3a3f48;
+    cursor: pointer;
+    transition: background-color 0.2s;
+}
+
+.switch input::before {
+    content: '';
+    display: block;
+    width: 1.8vh;
+    height: 1.8vh;
+    border-radius: 50%;
+    background-color: #aaa;
+    transition: transform 0.2s;
+}
+
+.switch input:checked {
+    background-color: #8fb0e0;
+}
+
+.switch input:checked::before {
+    background-color: white;
+    transform: translateX(2vh);
+}
+
+.switch input:focus-visible {
+    outline: 2px solid white;
+    outline-offset: 2px;
 }
 
 .close-btn {
@@ -1018,8 +1302,114 @@ body.dragging #board td {
         padding: 14px 12px;
     }
 
+    .choices {
+        gap: 4px;
+    }
+
+    .choices label {
+        padding: 5px 3px;
+        border-width: 2px;
+        font-size: 12px;
+    }
+
+    .choices svg {
+        width: 22px;
+        height: 22px;
+        margin-bottom: 2px;
+    }
+
+    .ai-choices {
+        margin-left: calc(50% + 2px);
+    }
+
+    .ai-choices::before {
+        width: 2px;
+        height: 5px;
+    }
+
+    .ai-choices label {
+        align-items: flex-start;  /* room for the "i" on the right */
+        margin-bottom: 4px;
+        padding: 4px;
+        font-size: 11px;
+        line-height: 17px;
+    }
+
+    .info-icon {
+        flex: none;
+        top: 2px;
+        right: 2px;
+        width: 13px;
+        height: 13px;
+        padding-top: 1px;
+        font-size: 10px;
+    }
+
+    .info-text {
+        padding: 8px 10px;
+        font-size: 12px;
+    }
+
+    #ng-size {
+        --cell: 6px;
+        margin: 6px 0;
+    }
+
+    #ng-rules {
+        margin: 8px 0 12px;
+    }
+
+    #rulesScreen .panel-content {
+        width: 92vw;
+        box-sizing: border-box;
+    }
+
+    .ruleset-card {
+        --cell: 6px;
+        display: flow-root;  /* the text goes around the picture */
+        margin-bottom: 8px;
+        padding: 8px;
+        border-width: 2px;
+        font-size: 13px;
+    }
+
+    .ruleset-card table {
+        float: right;
+        margin: 0 0 6px 10px;
+    }
+
+    .ruleset-card ul {
+        padding-left: 16px;
+    }
+
+    button.ruleset-title {
+        max-width: calc(100% - 80px);  /* beside the picture: a wider title would go below it */
+        font-size: 15px;
+    }
+
     .menu-grid {
         column-gap: 12px;
+    }
+
+    .switch {
+        margin-top: 12px;
+        font-size: 12px;
+    }
+
+    .switch input {
+        width: 28px;
+        height: 16px;
+        padding: 2px;
+        border-radius: 8px;
+    }
+
+    .switch input::before {
+        width: 12px;
+        height: 12px;
+    }
+
+    .switch input:checked::before {
+        transform: translateX(12px);
     }
 
     #menuText .warning {
