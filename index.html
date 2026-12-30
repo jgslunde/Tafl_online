@@ -11,10 +11,7 @@
 
 <body>
     <div id="game-info">
-        <span id="variant-label">Copenhagen Hnefatafl 11×11</span>
-        <span id="rules-label"></span>
-        <span id="model-label"></span>
-        <div id="model-warning" class="hidden"></div>
+        <div id="variant-label">Copenhagen Hnefatafl (11×11)</div>
         <div id="status-line" class="hidden"></div>
     </div>
 
@@ -66,8 +63,8 @@
                     "MCTS" is trained by reinforcement learning, as AlphaZero was. A neural network (NN)
                     suggests moves and judges positions, and a Monte Carlo tree search (MCTS) guided by it looks
                     ahead. More simulations make it stronger and slower.
-                    A network plays well only under the rules it was trained with; the line above the board
-                    warns when the rules differ.
+                    A network plays well only under the rules it was trained with; the main menu warns when
+                    the rules differ.
                 </p>
                 <p>
                     "Minimax" searches like the chess engine Stockfish: it looks many moves ahead, skips lines
@@ -82,7 +79,7 @@
                     with the conversion Leela Chess Zero uses.
                     Move suggestions show how promising each move is, compared with the others, and its evaluation
                     on the same scale, also from the attackers' side. Arrows show the best move, and up to two
-                    others that are at least a quarter as promising.
+                    others that are at least a tenth as promising: the lighter, the less promising.
                     The cogwheels of both have a choice between Minimax and MCTS, and their strength.
                 </p>
                 <p>
@@ -98,7 +95,6 @@
         <div id="menuText" class="panel">
             <div class="panel-content pending">
                 <button id="menu-close" class="close-btn hidden" aria-label="Back to the game">✕</button>
-                <div class="panel-title">Main menu</div>
                 <div class="menu-heading">Board and rules</div>
                 <!-- One picture per board size, drawn by drawBoardChoices in script.js -->
                 <div id="ng-size" class="choices" role="radiogroup" aria-label="Board">
@@ -148,6 +144,10 @@
                                 is almost a win.
                             </p>
                             <div class="machine"></div>
+                            <label class="switch" for="ng-eval-continuous">
+                                <span>Keep analysing until the position changes</span>
+                                <input type="checkbox" id="ng-eval-continuous" role="switch">
+                            </label>
                         </div>
                     </div>
                     <div id="ng-suggestions" class="analysis">
@@ -163,6 +163,10 @@
                                 to see the same for each of its moves.
                             </p>
                             <div class="machine"></div>
+                            <label class="switch" for="ng-suggestions-continuous">
+                                <span>Keep analysing until the position changes</span>
+                                <input type="checkbox" id="ng-suggestions-continuous" role="switch">
+                            </label>
                         </div>
                     </div>
                 </div>
@@ -187,26 +191,25 @@
         <div id="settingsText" class="panel hidden">
             <div class="panel-content">
                 <button class="close-btn" data-close="settingsText" aria-label="Close">✕</button>
-                <div class="panel-title">Settings</div>
+                <div class="panel-title">Engine settings</div>
                 <!-- On phones the analysis menus are moved here (placePlayOptions in script.js) -->
                 <div id="settings-play-slot"></div>
-                <label class="field">AI model for this board
+                <div class="panel-subtitle">Minimax</div>
+                <div class="hint">
+                    Minimax has a small network of its own for Brandubh 2.5W, Sami Tablut and Copenhagen Hnefatafl.
+                    Its only setting is its strength: the Elo of each player, and behind the cogwheels.
+                </div>
+
+                <div class="panel-subtitle">MCTS</div>
+                <label class="field">Network for this board
                     <select id="model-select"></select>
                 </label>
+                <div id="model-warning" class="warning hidden"></div>
                 <div id="model-note" class="hint"></div>
-
                 <label class="field">Temperature: <span id="temperature-value">0.40</span>
                     <input type="range" id="temperature-slider" min="0" max="1" step="0.05" value="0.4">
                 </label>
-                <div class="hint">Randomness of the AI's moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play.</div>
-
-                <label class="check">
-                    <input type="checkbox" id="continuous-eval-toggle">
-                    Keep analysing until the position changes
-                </label>
-                <div class="hint">For the eval bar and the move suggestions when they use MCTS: it searches on after it has reached their Elo.</div>
-
-                <div class="panel-subtitle">Search settings <button id="reset-search" class="small-btn">Use the model's</button></div>
+                <div class="hint">Randomness of the moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play.</div>
                 <label class="field">c_puct (exploration): <span id="cpuct-value">1.50</span>
                     <input type="range" id="cpuct-slider" min="0.5" max="4" step="0.1" value="1.5">
                 </label>
@@ -218,6 +221,7 @@
                     <input type="range" id="discount-slider" min="0.9" max="1" step="0.005" value="1">
                 </label>
                 <div class="hint">The value is multiplied by this at every move during the search, as in training (prefers faster wins).</div>
+                <button id="reset-search" class="small-btn">Reset the last three settings</button>
             </div>
         </div>
 
@@ -234,14 +238,15 @@
         </div>
 
         <div id="help-container">
+            <!-- What changes the game being played, a little apart from the rest -->
             <div class="button-row">
                 <button id="undo-btn" class="action-btn">Undo</button>
                 <button id="restart-btn" class="action-btn">Restart</button>
-                <button id="menu-btn" class="action-btn">Menu</button>
             </div>
             <div class="button-row">
+                <button id="menu-btn" class="info-btn">New game</button>
                 <button id="help-btn" class="info-btn">Help</button>
-                <button id="settings-btn" class="info-btn">Settings</button>
+                <button id="settings-btn" class="info-btn">Engine settings</button>
             </div>
         </div>
     </div>

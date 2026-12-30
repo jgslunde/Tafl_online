@@ -171,6 +171,7 @@ const RULESET_INFO = {
 const ANALYSIS_ELO = { 7: 2400, 9: 2800, 11: 3600 };
 // Endless analysis stops here: the search tree grows with every simulation
 const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
+const MAX_ANALYSIS_POSITIONS = 2e7;  // for Minimax
 // The rule set of each board size that Minimax has a network for. It is offered for these only:
 // without its network it plays much weaker.
 const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
@@ -188,7 +189,7 @@ const ELO_FIT = {
 const SHARE_POINTS = { 7: 80, 9: 40, 11: 20 };
 // The arrows of the suggestions: at most this many, for moves that count at least this much of the best one
 const MAX_ARROWS = 3;
-const ARROW_SHARE = 0.25;
+const ARROW_SHARE = 0.1;
 const SLIDE_MS = 400;
 const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
@@ -218,13 +219,13 @@ const app = {
         attacker: { type: 'human', elo: 2000 },
         defender: { type: 'human', elo: 2000 },
     },
-    // The eval bar and the move suggestions, and the AI that works for them
+    // The eval bar and the move suggestions, and the AI that works for them. A continuous analysis goes on
+    // after it has reached its Elo, until the position changes
     analysis: {
-        eval: { on: true, type: 'mcts', eloBySize: { ...ANALYSIS_ELO } },
-        suggestions: { on: false, type: 'mcts', eloBySize: { ...ANALYSIS_ELO } },
+        eval: { on: true, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
+        suggestions: { on: false, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
     },
-    temperature: 0.4,
-    continuous: false,
+    temperature: 0.4,     // of MCTS
     started: false,       // a game has been started from the menu (before, the board is only a backdrop)
     paused: true,         // the menu is open: no AI moves and no analysis
     token: 0,             // changes with every position change; async work checks it
@@ -266,27 +267,6 @@ const KING_CAPTURE_SHORT = {
 };
 
 const ordinal = (n) => `${n}${{ 1: 'st', 2: 'nd', 3: 'rd' }[n] || 'th'}`;
-
-/** The rules in a few words, for the line above the board. */
-function rulesSummary(rules) {
-    const parts = [];
-    if (rules.first_player === 'defenders') parts.push('defenders start');
-    parts.push(rules.king_goal === 'corner' ? 'corner escape' : 'edge escape');
-    parts.push(KING_CAPTURE_SHORT[rules.king_capture]);
-    if (!rules.king_armed) parts.push('unarmed king');
-    if (!rules.throne) parts.push('no throne');
-    else {
-        parts.push(!rules.throne_hostile ? 'throne' : rules.throne_hostile_defenders ? 'hostile throne' : 'throne hostile to attackers only');
-        if (!rules.throne_passable) parts.push('only the king crosses the throne');
-        else if (!rules.throne_passable_attackers) parts.push('attackers cannot cross the throne');
-    }
-    for (const [field, text] of [['encirclement', 'encirclement'], ['shieldwall', 'shieldwall'], ['exit_fort', 'exit fort']]) {
-        if (rules[field]) parts.push(text);
-    }
-    if (rules.repetition === 'draw') parts.push(`${ordinal(rules.repetition_count)} repetition draws`);
-    else if (rules.repetition_count !== 3) parts.push(`${ordinal(rules.repetition_count)} repetition loses for the defenders`);
-    return parts.join(' · ');
-}
 
 /** What differs between the game's rules and a model's training rules, in the model's terms. */
 function rulesDifferences(rules, trained) {
@@ -904,13 +884,7 @@ function startAnalysis() {
     if (evalType && app.modelState === 'ready' && !app.outlook) startOutlook();
 
     if (evalType === 'minimax') setEval(null, minimax.eval && minimax.eval.ready ? 'searching…' : 'loading Minimax…');
-    for (const key of usersOf('minimax')) {
-        const show = (result) => showMinimax(key, result);
-        runMinimax(key, countOf(key), show).then(show).catch((error) => {
-            console.error('[Analysis] Minimax failed:', error);
-            if (key === 'eval') setEval(null, 'Minimax failed to load');
-        });
-    }
+    for (const key of usersOf('minimax')) analyseWithMinimax(key, countOf(key));
 
     const mctsUsers = usersOf('mcts');
     if (mctsUsers.length === 0) return;
@@ -922,7 +896,7 @@ function startAnalysis() {
     if (aiSearchesNow()) return;
     const params = {
         ...app.searchParams,
-        sims: app.continuous ? 0 : Math.max(...mctsUsers.map(countOf)),
+        sims: mctsUsers.some(key => app.analysis[key].continuous) ? 0 : Math.max(...mctsUsers.map(countOf)),
         maxSims: MAX_ANALYSIS_SIMS[app.size],
         progressMs: 250,
     };
@@ -934,6 +908,26 @@ function startAnalysis() {
         if (token !== app.token || res.cancelled || !app.analysisJobs.includes(job.id)) return;
         showSearchStats(res.stats, res.limitReached ? ' (limit)' : '');
     }).catch(error => console.error('[Analysis] Search failed:', error));
+}
+
+/**
+ * Let Minimax search the current position for the eval bar or the suggestions, visiting this many
+ * positions. A continuous analysis then searches again, each time with twice as many: the engine
+ * remembers what it has found out, so it goes on from there.
+ */
+async function analyseWithMinimax(key, positions) {
+    let onProgress = (result) => showMinimax(key, result);
+    try {
+        while (true) {
+            showMinimax(key, await runMinimax(key, positions, onProgress));
+            if (!app.analysis[key].continuous || positions >= MAX_ANALYSIS_POSITIONS) return;
+            positions *= 2;
+            onProgress = () => {};  // the first rounds of the next search know less than this result
+        }
+    } catch (error) {
+        console.error('[Analysis] Minimax failed:', error);
+        if (key === 'eval') setEval(null, 'Minimax failed to load');
+    }
 }
 
 /** Ask the network for its outlook on the current position. */
@@ -1095,8 +1089,8 @@ function clearSuggestions() {
 }
 
 /**
- * Draw an arrow for a move on the board. `strength`, from 0 to 1, makes it thicker and less
- * transparent. The unit is the width of a square (viewBox in buildBoard).
+ * Draw an arrow for a move on the board. `strength`, from 0 to 1, makes it thicker and darker.
+ * The unit is the width of a square (viewBox in buildBoard).
  */
 function drawArrow(move, strength) {
     const N = app.size, from = moveFrom(move), to = moveTo(move);
@@ -1106,7 +1100,8 @@ function drawArrow(move, strength) {
     const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
     arrow.setAttribute('d', `M0.4 ${-thick} H${tip - 0.36} V${-head} L${tip} 0 L${tip - 0.36} ${head} V${thick} H0.4 Z`);
     arrow.setAttribute('transform', `translate(${x + 0.5} ${y + 0.5}) rotate(${Math.atan2(dy, dx) * 180 / Math.PI})`);
-    arrow.setAttribute('opacity', 0.5 + 0.4 * strength);
+    const grey = 135 - 100 * strength;
+    arrow.setAttribute('fill', `rgb(${grey}, ${grey}, ${grey})`);
     $('arrows').appendChild(arrow);
 }
 
@@ -1250,7 +1245,8 @@ function setThinking(on) {
     let dots = 0;
     const draw = () => {
         const search = minimax[SIDES[i]];
-        setSideLabel(i, `${search && !search.ready ? 'Loading' : 'Thinking'}${'.'.repeat(1 + (dots++ % 3))}`);
+        const loading = search ? !search.ready : app.modelState === 'loading';
+        setSideLabel(i, `${loading ? 'Loading' : 'Thinking'}${'.'.repeat(1 + (dots++ % 3))}`);
     };
     draw();
     thinkingTimer = setInterval(draw, 400);
@@ -1291,23 +1287,14 @@ function showStatus(text, isError = false, ms = 8000) {
     if (ms) statusTimer = setTimeout(() => el.classList.add('hidden'), ms);
 }
 
-/** The line above the board: variant, rules, model, and a warning if the model's rules differ. */
+/** The rule set above the board, and the network in the engine settings, with a warning if its rules differ. */
 function updateInfo() {
-    $('variant-label').textContent = `${rulesetTitle(app.rules)} ${app.size}×${app.size}`;
-    $('rules-label').textContent = rulesSummary(app.rules);
-    let modelText;
-    if (!app.model) modelText = 'no network model for this board size';
-    else {
-        modelText = `AI: ${app.model.name}`;
-        if (app.modelState === 'loading') modelText += ' (loading…)';
-        if (app.modelState === 'error') modelText += ' (failed to load)';
-    }
-    $('model-label').textContent = `· ${modelText}`;
+    $('variant-label').textContent = `${rulesetTitle(app.rules)} (${app.size}×${app.size})`;
     const warning = $('model-warning');
     const diffs = app.model ? rulesDifferences(app.rules, app.model.rules) : [];
     warning.classList.toggle('hidden', diffs.length === 0);
     warning.textContent = diffs.length
-        ? `⚠ The model was trained with ${rulesetTitle(app.model.rules)}: ${diffs.join(', ')}.` : '';
+        ? `This network was trained with ${rulesetTitle(app.model.rules)}: ${diffs.join(', ')}.` : '';
     if (app.modelState === 'error') showStatus(`The model failed to load: ${app.modelError}`, true, 0);
     else if (app.modelState === 'ready' && $('status-line').classList.contains('error')) $('status-line').classList.add('hidden');
     fillModelSelect($('model-select'), app.size, app.model);
@@ -1415,15 +1402,17 @@ function readPlayer(prefix, player) {
     player.elo = Number($(`${prefix}-elo`).value);
 }
 
-/** Set the switch, the buttons and the slider of an analysis to its settings (as in app.analysis), under these rules. */
+/** Set the switches, the buttons and the slider of an analysis to its settings (as in app.analysis), under these rules. */
 function showAnalysis(prefix, settings, rules) {
     $(`${prefix}-on`).checked = settings.on;
+    $(`${prefix}-continuous`).checked = settings.continuous;
     showPlayer(prefix, { type: settings.type, elo: settings.eloBySize[rules.board_size] }, rules);
 }
 
-/** Copy the switch, the buttons and the slider of an analysis to its settings. */
+/** Copy the switches, the buttons and the slider of an analysis to its settings. */
 function readAnalysis(prefix, settings, rules) {
     settings.on = $(`${prefix}-on`).checked;
+    settings.continuous = $(`${prefix}-continuous`).checked;
     settings.type = chosenPlayer(prefix);
     settings.eloBySize[rules.board_size] = Number($(`${prefix}-elo`).value);
 }
@@ -1483,6 +1472,7 @@ function openMenu() {
     for (const side of SIDES) showPlayer(`ng-${side}`, app.players[side], app.rules);
     for (const key of ANALYSES) showAnalysis(`ng-${key}`, app.analysis[key], app.rules);
     updateMenuNotes();
+    $('ng-start').textContent = app.started ? 'Restart game' : 'Start game';
     // Before the first game there is nothing to go back to
     $('menu-close').classList.toggle('hidden', !app.started);
     $('menu-back').classList.toggle('hidden', !app.started);
@@ -1590,7 +1580,6 @@ function savePrefs() {
             players: app.players,
             analysis: app.analysis,
             temperature: app.temperature,
-            continuous: app.continuous,
         }));
     } catch (e) {
         // Private windows and blocked storage: nothing is remembered, which is fine
@@ -1608,18 +1597,17 @@ function applyPrefs(prefs) {
         const saved = prefs.analysis && prefs.analysis[key];
         if (!saved) continue;
         app.analysis[key].on = Boolean(saved.on);
+        app.analysis[key].continuous = Boolean(saved.continuous);
         if (['mcts', 'minimax'].includes(saved.type)) app.analysis[key].type = saved.type;
         for (const size of Object.keys(ANALYSIS_ELO)) {
             if (saved.eloBySize && Number.isFinite(saved.eloBySize[size])) app.analysis[key].eloBySize[size] = saved.eloBySize[size];
         }
     }
     if (Number.isFinite(prefs.temperature)) app.temperature = prefs.temperature;
-    app.continuous = Boolean(prefs.continuous);
     if (prefs.modelBySize && typeof prefs.modelBySize === 'object') app.modelBySize = { ...prefs.modelBySize };
     showPlayOptions();
     $('temperature-slider').value = app.temperature;
     $('temperature-value').textContent = app.temperature.toFixed(2);
-    $('continuous-eval-toggle').checked = app.continuous;
 }
 
 /** Show the players, the eval bar and the suggestions, with their settings, next to and below the board. */
@@ -1735,11 +1723,6 @@ function bindEvents() {
         app.temperature = Number(event.target.value);
         $('temperature-value').textContent = app.temperature.toFixed(2);
         savePrefs();
-    });
-    $('continuous-eval-toggle').addEventListener('change', (event) => {
-        app.continuous = event.target.checked;
-        savePrefs();
-        refreshAnalysis();
     });
     const searchSlider = (id, key, digits) => {
         $(`${id}-slider`).addEventListener('input', (event) => {

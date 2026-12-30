@@ -212,9 +212,12 @@ async function main() {
             await setRange(`${where}-${key}-elo`, elo);
         };
         const analysisShown = (where, key) => evaluate(`chosenPlayer('${where}-${key}') + ' ' + document.querySelector('#${where}-${key}-strength label').innerText.replace(/\\s+/g, ' ').trim()`);
+        const searchCountOf = (key) => evaluate(`searchCount(app.analysis['${key}'].type, app.size, app.analysis['${key}'].eloBySize[app.size])`);
         const popupShown = (id) => evaluate(`getComputedStyle(document.querySelector('#${id} .popup')).display !== 'none'`);
         const visits = 'parseInt(document.getElementById("eval-detail").textContent)';  // of the eval bar's search
         const aiOffered = (type) => evaluate(`!playerRadio('ng-defender', 'ai', '${type}').disabled`);
+
+        const startButton = () => evaluate('document.getElementById("ng-start").textContent');
 
         // --- Load: the main menu, set to Copenhagen (11x11) ---
         const menuOpen = () => evaluate('!document.getElementById("menuText").classList.contains("hidden")');
@@ -225,6 +228,7 @@ async function main() {
             'the page, the model list and the menu', 60000);
         check(await menuOpen() && !(await evaluate('app.started')) && await hidden('menu-back') && await hidden('menu-close'),
             'the page opens at the main menu, with no game to go back to');
+        check(await startButton() === 'Start game', 'its button says "Start game"');
         await screenshot('start_menu.png');
         await escape();
         check(await menuOpen(), 'Escape does not close it before the first game');
@@ -415,6 +419,13 @@ async function main() {
         await waitFor('app.started && app.rules.name === "brandubh_2"', 'the Brandubh 2 game');
         check(!(await menuOpen()) && await evaluate('app.cells.length') === 49,
             '"Start game" starts Brandubh 2 on a 7x7 board');
+        check(await evaluate('document.getElementById("game-info").innerText.trim()') === 'Brandubh 2 (7×7)', 'above the board is only the name of the rules');
+        check(await evaluate('[...document.querySelectorAll("#help-container button")].map(b => b.textContent).join()') === 'Undo,Restart,New game,Help,Engine settings' &&
+            await evaluate('document.getElementById("menu-btn").getBoundingClientRect().top - document.getElementById("undo-btn").getBoundingClientRect().bottom > 1.5 * (document.getElementById("restart-btn").getBoundingClientRect().left - document.getElementById("undo-btn").getBoundingClientRect().right)'),
+            'Undo and Restart are a little apart from the other buttons');
+        await click('#menu-btn');
+        check(await startButton() === 'Restart game', 'during a game, the button of the menu says "Restart game"');
+        await click('#menu-back');
         check(await evaluate('[...document.querySelectorAll("#board-ranks span")].map(s => s.textContent).join()') === '7,6,5,4,3,2,1' &&
             await evaluate('[...document.querySelectorAll("#board-files span")].map(s => s.textContent).join()') === 'a,b,c,d,e,f,g' &&
             await evaluate('(() => { const r = document.getElementById("board-table").getBoundingClientRect(); return Math.abs(r.width - 700) < 2 && Math.abs(r.height - 700) < 2; })()'),
@@ -577,13 +588,13 @@ async function main() {
 
         // --- Minimax on each board size, as both players and on the eval bar ---
         const minimaxWorkers = () => evaluate('Object.keys(minimax).sort().join()');
-        // The arrows: one for the best move, and for up to two more that count at least a quarter as much. Each
+        // The arrows: one for the best move, and for up to two more that count at least a tenth as much. Each
         // goes from the edge of the piece to the middle of its target square
         const arrowsAreRight = async (what) => {
             await waitFor('app.suggested && document.querySelectorAll("#arrows path").length > 0', what);
             const problem = await evaluate(`(() => {
                 const best = [...app.suggested].sort((a, b) => b.weight - a.weight);
-                const expected = best.slice(0, 3).filter(s => s.weight >= 0.25 * best[0].weight).reverse();
+                const expected = best.slice(0, 3).filter(s => s.weight >= 0.1 * best[0].weight).reverse();
                 const arrows = [...document.querySelectorAll('#arrows path')];
                 if (arrows.length !== expected.length) return arrows.length + ' arrows, not ' + expected.length;
                 for (let i = 0; i < arrows.length; i++) {
@@ -650,6 +661,22 @@ async function main() {
             check(await evaluate('app.suggested.map(s => s.move).sort().join() === app.game.legalMoves().sort().join() && app.suggested.every((s, i) => i === 0 || s.weight <= app.suggested[i - 1].weight && s.q <= app.suggested[i - 1].q)'),
                 'Minimax scores every legal move, the best one first');
             await screenshot(`minimax_${size}.png`);
+            // The arrows get lighter from the best move to the others
+            check(await evaluate(`(() => { const greys = [...document.querySelectorAll('#arrows path')].map(a => getComputedStyle(a).fill.match(/[\\d.]+/g).map(Number)); return greys.every(([r, g, b], i) => r === g && g === b && (i === 0 || r <= greys[i - 1][0])) && greys[greys.length - 1][0] === 35; })()`),
+                'the arrow of the best move is dark grey, the others are lighter');
+            // A continuous analysis goes on after it has reached its Elo
+            if (size === 9) {
+                const reached = searchCountOf('eval');
+                for (const key of ['eval', 'suggestions']) await click(`#game-${key}-continuous`);
+                await evaluate('window.lists = 0; window.usualShow = showMinimax; showMinimax = (key, result) => { if (key === "suggestions") lists++; usualShow(key, result); }; null');
+                await waitFor(`minimax.eval && document.getElementById('eval-detail').textContent.endsWith('positions') && parseFloat(document.getElementById('eval-detail').textContent) * (document.getElementById('eval-detail').textContent.includes('M') ? 1e6 : 1e3) > 20 * ${await reached}`, 'Minimax to search on', 30000);
+                await waitFor('lists >= 8', 'the suggestions to search on', 30000);
+                check(true, `with "Keep analysing", Minimax searches on (${await evaluate('document.getElementById("eval-detail").textContent')})`);
+                await evaluate('showMinimax = usualShow; null');
+                for (const key of ['eval', 'suggestions']) await click(`#game-${key}-continuous`);
+                check(!(await evaluate('app.analysis.eval.continuous || app.analysis.suggestions.continuous')), 'and both can be turned back');
+                await waitFor('!Object.values(minimax).some(search => search.busy) && app.suggested', 'the usual analysis');
+            }
             for (const key of ['eval', 'suggestions']) await click(`input[name="game-${key}-ai"][value="mcts"]`);
             await waitFor('/visits$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
             check(mctsArrows, 'and back to MCTS');
@@ -792,7 +819,7 @@ async function main() {
             await evaluate('document.getElementById("game-defender-elo").value') === '2800' &&
             await evaluate('document.querySelector("#game-defender-strength .slider .count").textContent') === '13 simulations',
             'the game gets the players of the menu, and the buttons next to the board show them');
-        check(await hidden('model-warning'), 'no rules warning when the model plays its own rules');
+        check(await hidden('model-warning') && (await evaluate('app.model.name')).startsWith('v2_9') && await evaluate('app.model.desc.iteration') === 3800, 'Copenhagen has the v2_9 network, and no warning about its rules');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'Copenhagen has corners and a throne');
         await waitFor(`${visits} >= 200`, 'the eval bar analysis', 60000);
         console.log(`     analysis: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
@@ -867,11 +894,17 @@ async function main() {
         await idle();
         await click('#settings-btn');
         check(await evaluate('app.searchParams.discount') === 0.995, 'the search settings come from the model description');
-        await evaluate('document.getElementById("continuous-eval-toggle").click()');
+        check(await evaluate('[...document.querySelectorAll("#settingsText .panel-subtitle")].map(t => t.textContent).join()') === 'Minimax,MCTS', 'the engine settings have a part for Minimax and one for MCTS');
+        await screenshot('engine_settings.png');
         await click('[data-close="settingsText"]');
+        await clickOn('#game-eval .cog');
+        await clickOn('#game-eval-continuous');
+        await screenshot('continuous.png');
+        await escape();
+        check(await evaluate('app.analysis.eval.continuous && !app.analysis.suggestions.continuous'), 'the settings of the eval bar keep it analysing');
         await waitFor(`${visits} > 1000`, 'continuous analysis past 1000 visits', 90000);
         check(true, `continuous analysis runs (${await evaluate('document.getElementById("eval-detail").textContent')})`);
-        await evaluate('document.getElementById("continuous-eval-toggle").click()');
+        await click('#game-eval-continuous');
 
         // --- Fetlar with the Copenhagen model: the rules differ, so both places warn ---
         await click('#menu-btn');
@@ -882,7 +915,8 @@ async function main() {
         await screenshot('menu.png');
         await click('#ng-start');
         await waitFor('app.rules.name === "fetlar" && app.modelState === "ready"', 'the Fetlar game', 60000);
-        check(!(await hidden('model-warning')), 'the line above the board warns about the rules');
+        check(await evaluate('app.model.id') === 'copenhagen_line_gpool_3800' && !(await hidden('model-warning')), 'Fetlar gets the v2_9 network too, and the engine settings warn about the rules');
+        for (const rules of ['historical_lewis', 'historical_bell', 'simple_tafl']) check(await evaluate(`defaultModelFor(RULESETS.${rules}).id`) === 'copenhagen_line_gpool_3800', `and so does ${rules}`);
 
         // --- Phone layout: everything fits on the screen, the menus are in the Settings panel ---
         const phone = async (width, height) => {
@@ -976,6 +1010,17 @@ async function main() {
             check(await fits(), `everything fits on a ${width}x${height} screen without scrolling`);
         }
         await screenshot('phone_small.png');
+        // The labels of the suggestions stay on the screen, also in the outer columns
+        if (!(await evaluate('app.analysis.suggestions.on'))) await click('#game-suggestions-on');
+        const labels = await evaluate(`(() => {
+            app.selected = -1;
+            app.suggested = app.game.legalMoves().map(move => ({ move, weight: 1, q: -0.5 }));
+            renderSuggestions();
+            return [...document.querySelectorAll('.policy-overlay')].map(o => o.getBoundingClientRect()).map(r => r.left >= 0 && r.right <= innerWidth);
+        })()`);
+        check(labels.length > 5 && labels.every(Boolean),
+            'the labels of the suggestions stay on the screen of a phone');
+        await click('#game-suggestions-on');
         // The menu: nothing moves, the settings are inside the screen, and it fits, with two machines, the
         // MCTS warning and the longest name of a rule set
         await click('#menu-btn');

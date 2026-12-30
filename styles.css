@@ -10,31 +10,17 @@ body {
     font-family: monospace;
 }
 
-/* Variant, rules and model above the board */
+/* The rule set and messages above the board */
 #game-info {
     width: 96vh;
     font-size: 1.6vh;
-    color: #9a9a9a;
-    margin-bottom: 1vh;
+    margin-bottom: 1.5vh;
     line-height: 1.5;
 }
 
 #variant-label {
-    color: white;
+    font-size: 2.4vh;
     font-weight: bold;
-    margin-right: 1vh;
-}
-
-#rules-label {
-    margin-right: 1vh;
-}
-
-#model-label {
-    color: #7d8ba0;
-}
-
-#model-warning {
-    color: #f0c060;
 }
 
 #status-line {
@@ -101,7 +87,6 @@ body {
     z-index: 5;
     width: 100%;
     height: 100%;
-    fill: #2f6fe0;
     pointer-events: none;
 }
 
@@ -474,7 +459,7 @@ body {
 #help-container {
     display: flex;
     flex-direction: column;
-    gap: 1vh;
+    gap: 2.5vh;
 }
 
 #help-container .button-row {
@@ -765,9 +750,17 @@ body.dragging #board td {
     margin: 1vh 0;
 }
 
+/* The parts of the engine settings, each below a line */
 .panel-subtitle {
+    margin: 2.5vh 0 1vh;
+    padding-top: 1.5vh;
+    border-top: 1px solid #3a4a62;
+    color: #8fb0e0;
     font-weight: bold;
-    margin: 2vh 0 1vh;
+}
+
+#reset-search {
+    margin: 1.5vh 0 0;
 }
 
 .panel p {
@@ -869,8 +862,13 @@ body.dragging #board td {
     background-color: #3a4a62;
 }
 
-.panel-title + .menu-heading {
-    margin-top: 1.5vh;
+#menuText .close-btn + .menu-heading {
+    margin-top: 0;
+}
+
+/* Room for the button that closes the menu */
+#menuText.over-game .panel-content {
+    padding-top: 5.5vh;
 }
 
 #menuText .panel-content {
@@ -1039,6 +1037,12 @@ body.dragging #board td {
 
 .popup p {
     margin: 0;
+}
+
+.popup .switch {
+    gap: 1vh;
+    margin-top: 1.2vh;
+    font-size: 1.4vh;
 }
 
 .popup .ai-choices {
@@ -1384,11 +1388,15 @@ button.ruleset-title {
 
     .switch {
         height: 4vh;
-        margin: 0 0 1vh;
+        margin: 0 0 2.5vh;
     }
 
     .popup {
         width: 44vh;
+
+        .switch {
+            margin: 0;
+        }
     }
 }
 
@@ -1422,14 +1430,14 @@ button.ruleset-title {
         margin-bottom: 5px;
     }
 
-    #model-label {
-        display: none;
+    #variant-label {
+        font-size: 15px;
     }
 
     /* The board takes nearly the full width (leaving a slim rail for the coordinates) unless the
        screen is too short; --rest stays for the other things, more when a machine plays */
     #board-wrap {
-        --rest: 236px;
+        --rest: 212px;
         --cell: min(calc((100vw - 22px) / var(--n)), calc((100vh - var(--rest)) / var(--n)));
         display: grid;
         grid-template-columns: 16px auto;
@@ -1477,7 +1485,7 @@ button.ruleset-title {
     }
 
     #board-and-players:has(#player-names .ai-choices:not(.hidden)) #board-wrap {
-        --rest: 272px;
+        --rest: 248px;
     }
 
     /* Below the board: the eval bar on one line, and the two sides next to each other */
@@ -1635,6 +1643,16 @@ button.ruleset-title {
         display: contents;
     }
 
+    #help-container button {
+        flex: 1 1 auto;
+        white-space: normal;
+        line-height: 1.15;
+    }
+
+    #menu-btn {
+        margin-left: 10px;
+    }
+
     button {
         flex: 1;
         min-width: 0;
@@ -1658,9 +1676,7 @@ button.ruleset-title {
     /* The analysis menus at the top of the Settings panel */
     #settings-play-slot #play-options {
         width: auto;
-        margin: 10px 0 6px;
-        padding-bottom: 14px;
-        border-bottom: 1px solid #333;
+        margin: 10px 0 0;
     }
 
     #play-options .switch {
@@ -1800,8 +1816,12 @@ button.ruleset-title {
         gap: 0;
     }
 
-    .panel-title + .menu-heading {
+    #menuText .close-btn + .menu-heading {
         display: none;
+    }
+
+    #menuText.over-game .panel-content {
+        padding-top: 38px;
     }
 
     /* For the players of the menu, the count is always below the Elo: next to it there is no room for a
@@ -1887,6 +1907,12 @@ button.ruleset-title {
         padding: 0 2px;
         bottom: 1px;
         right: 1px;
+    }
+
+    /* The label can be wider than its square: in the first column it must not leave the screen */
+    td:first-child .policy-overlay {
+        left: 1px;
+        right: auto;
     }
 
     #overlay {
