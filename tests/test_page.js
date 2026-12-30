@@ -205,6 +205,7 @@ async function main() {
             if (type !== 'human') await click(`input[name="${where}-${side}-ai"][value="${type}"]`);
             await click(`input[name="${where}-${side}-player"][value="${type === 'human' ? 'human' : 'machine'}"]`);
         };
+        const menuStrength = (side) => evaluate(`document.querySelector('#ng-${side}-strength label').innerText.replace(/\\s+/g, ' ').trim()`);
         const aiOffered = (type) => evaluate(`!playerRadio('ng-defender', 'ai', '${type}').disabled`);
 
         // --- Load: the main menu, set to Copenhagen (11x11) ---
@@ -246,10 +247,10 @@ async function main() {
             await mouse('mouseReleased', x, y, 0);
         };
         await clickOn('#ng-defender label:nth-child(2) svg');
-        check(await evaluate('chosenPlayer("ng-defender")') === 'mcts' && !(await hidden('ng-defender-ai')) && !(await hidden('ng-defender-mcts')) && await hidden('ng-defender-minimax') &&
+        check(await evaluate('chosenPlayer("ng-defender")') === 'mcts' && !(await hidden('ng-defender-ai')) && !(await hidden('ng-defender-strength')) && await menuStrength('defender') === 'Elo 2000 120 simulations' &&
             await evaluate('chosenPlayer("ng-attacker")') === 'human' && await hidden('ng-attacker-ai'), 'a click on the machine icon of the defenders chooses MCTS for them only');
         await clickOn('#ng-defender-ai label:nth-child(1)');
-        check(await evaluate('chosenPlayer("ng-defender")') === 'minimax' && await hidden('ng-defender-mcts') && !(await hidden('ng-defender-minimax')) &&
+        check(await evaluate('chosenPlayer("ng-defender")') === 'minimax' && (await menuStrength('defender')).endsWith('positions') &&
             await evaluate('chosenPlayer("ng-attacker")') === 'human', 'the toggle below chooses Minimax, with its own strength');
         check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), machine = box('#ng-defender label:nth-child(2)');
             return [...document.querySelectorAll('#ng-defender-ai label')].map(l => l.getBoundingClientRect()).every(r => r.top >= machine.bottom && Math.abs(r.left - machine.left) < 1 && Math.abs(r.right - machine.right) < 1); })()`),
@@ -272,7 +273,7 @@ async function main() {
         check(!(await infoShown('mcts')), 'a click elsewhere hides it');
         await screenshot('start_menu_machine.png');
         await clickOn('#ng-defender label:nth-child(1) svg');
-        check(await evaluate('chosenPlayer("ng-defender")') === 'human' && await hidden('ng-defender-ai') && await hidden('ng-defender-minimax'), 'a click on the human icon hides them again');
+        check(await evaluate('chosenPlayer("ng-defender")') === 'human' && await hidden('ng-defender-ai') && await hidden('ng-defender-strength'), 'a click on the human icon hides them again');
         // The eval bar and the suggestions are switches
         const switches = () => evaluate('document.getElementById("ng-eval").checked + "," + document.getElementById("ng-suggestions").checked');
         check(await switches() === 'true,false', 'the eval bar is on at first, the move suggestions are off');
@@ -336,8 +337,28 @@ async function main() {
         check(await aiOffered('mcts') && await aiOffered('minimax') &&
             await evaluate('newGameForm.model().id') === 'brandubh_2_5w_line_200' && await hidden('ng-warning'),
             'it offers both AIs, with the Brandubh 2.5W network');
-        check(await evaluate('document.getElementById("ng-attacker-positions-value").textContent') === '10K' &&
-            await evaluate('document.getElementById("ng-defender-positions-value").textContent') === '10K', 'Minimax starts at 10,000 positions');
+        // The Elo sliders: the numbers of the formula, and the ends that MCTS cannot reach
+        const counts = (type, size, from, to) => evaluate(`Array.from({ length: (${to} - ${from}) / 200 + 1 }, (_, i) => searchCount('${type}', ${size}, ${from} + 200 * i)).join()`);
+        check(await counts('minimax', 7, 1000, 4000) === '7,18,44,110,260,630,1500,3700,9000,22000,53000,130000,310000,760000,1800000,4500000' &&
+            await counts('minimax', 9, 1000, 4000) === '29,47,77,130,210,340,560,920,1500,2500,4100,6700,11000,18000,30000,49000' &&
+            await counts('minimax', 11, 1000, 4000) === '23,36,55,86,130,210,320,490,760,1200,1800,2800,4400,6700,10000,16000', 'the positions of Minimax from 1000 to 4000 Elo');
+        check(await counts('mcts', 7, 1400, 3000) === '1,5,25,120,540,2500,11000,53000,240000' && await counts('mcts', 9, 1800, 3400) === '2,6,19,61,200,670,2200,7300,24000' &&
+            await counts('mcts', 11, 2200, 4000) === '1,3,6,13,29,64,140,320,720,1600', 'the simulations of MCTS from its lowest to its highest Elo');
+        for (const [rules, type, lowest, highest, last] of [['brandubh_2_5w', 'mcts', 1400, 3000, '240K simulations'], ['brandubh_2_5w', 'minimax', 1000, 4000, '4.5M positions'],
+            ['brandubh_2', 'mcts', 1400, 3000, '240K simulations'], ['sami_tablut', 'mcts', 1800, 3400, '24K simulations'], ['copenhagen', 'mcts', 2200, 4000, '1.6K simulations'], ['copenhagen', 'minimax', 1000, 4000, '16K positions']]) {
+            await evaluate(`document.querySelector('#ng-size input[value="' + RULESETS['${rules}'].board_size + '"]').click()`);
+            await chooseRules(rules);
+            await choosePlayer('defender', type);
+            const at = () => evaluate('document.getElementById("ng-defender-elo").value');
+            await setRange('ng-defender-elo', 1000);
+            check(await at() === String(lowest), `${type} under ${rules} starts at ${lowest} Elo`);
+            await setRange('ng-defender-elo', 4000);
+            check(await at() === String(highest) && await menuStrength('defender') === `Elo ${highest} ${last}`, `and goes up to ${highest} Elo, ${last}`);
+        }
+        await screenshot('start_menu_elo.png');
+        await setRange('ng-defender-elo', 2000);
+        await choosePlayer('defender', 'human');
+        await chooseSize(7);
         await chooseRules('brandubh_2');
         check(await evaluate('newGameForm.model().id') === 'brandubh_2_baseline_400', 'choosing Brandubh 2 chooses its network');
         check(!(await aiOffered('minimax')), 'it does not offer Minimax for Brandubh 2');
@@ -423,31 +444,31 @@ async function main() {
         await sleep(500);
         check(!(await isOut(otherHead('defender'))), 'a click elsewhere lets it in again');
         // From the head over to what slid out, and a click there
-        await setRange('game-defender-sims', 0);
+        await setRange('game-defender-elo', 1400);  // 1 simulation
         await mouse('mouseMoved', ...await middle(head('defender')), 0);
         await out(otherHead('defender'));
         await clickOn(otherHead('defender'));
         await away();
-        check(await evaluate('app.players.defender.type') === 'mcts' && await shown('defender') === 'Defender: Machine MCTS i 1 sims' && !(await isOut(otherHead('defender'))),
+        check(await evaluate('app.players.defender.type') === 'mcts' && await shown('defender') === 'Defender: Machine MCTS i Elo 1400' && !(await isOut(otherHead('defender'))),
             'a click on the machine head changes the player, and it slides in');
-        await setRange('game-attacker-sims', 7);  // 3000: time to see it think
+        await setRange('game-attacker-elo', 2600);  // 11,000 simulations: time to see it think
         await clickOn(head('attacker'));
         await out(otherHead('attacker'));
         await clickOn(otherHead('attacker'));
         await waitFor('document.getElementById("attacker-label").innerText.includes("Thinking")', 'the message that a machine is thinking', 5000);
         check(Math.abs(await top('#game-attacker') - attackersTop) < 1, 'the attackers keep their place');
         // The strength: a box with the number, and the slider slides out
-        const slider = '#game-attacker-mcts .slider';
+        const slider = '#game-attacker-strength .slider';
         await away();
         check(!(await isOut(slider)), 'the slider is in at first');
-        await mouse('mouseMoved', ...await middle('#game-attacker-mcts label'), 0);
+        await mouse('mouseMoved', ...await middle('#game-attacker-strength label'), 0);
         await out(slider);
         check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), board = box('#board-table');
-                return box('#game-defender-mcts .slider').bottom < box('#AI-eval').top && Math.abs(box('#game-attacker .player-buttons').bottom - board.bottom) < 2 &&
+                return box('#game-defender-strength .slider').bottom < box('#AI-eval').top && Math.abs(box('#game-attacker .player-buttons').bottom - board.bottom) < 2 &&
                     box('${slider}').left > board.right && box('${slider}').bottom < innerHeight && document.documentElement.scrollHeight <= innerHeight; })()`),
             'on hover the slider slides out: the head of the attackers ends with the board, their boxes and the slider below it are on the screen');
         await screenshot('players.png');
-        const [sx, sy] = await middle('#game-attacker-sims');
+        const [sx, sy] = await middle('#game-attacker-elo');
         await mouse('mouseMoved', sx, sy, 0);
         await mouse('mousePressed', sx, sy, 1);
         for (let i = 1; i <= 5; i++) await mouse('mouseMoved', sx - 60 * i, sy - 20 * i, 1);
@@ -455,7 +476,7 @@ async function main() {
         check(await isOut(slider), 'it stays out while the slider is moved, also when the mouse leaves it');
         await mouse('mouseReleased', sx - 300, sy - 100, 0);
         await away();
-        check(!(await isOut(slider)) && await evaluate('app.players.attacker.simsBySize[7]') === 1 && (await shown('attacker')).endsWith('1 sims'), 'then the box shows the new number');
+        check(!(await isOut(slider)) && await evaluate('app.players.attacker.elo') === 1400 && (await shown('attacker')).endsWith('Elo 1400'), 'then the box shows the new Elo');
         // Brandubh 2 has no Minimax, so there is nothing to change MCTS to
         await clickOn(aiBox('attacker'));
         await sleep(500);
@@ -476,8 +497,8 @@ async function main() {
         await key('ArrowLeft', 37);
         check(await evaluate('app.players.attacker.type') === 'human' && await isOut(otherHead('attacker')), 'and back, with the other head out while the focus is there');
         await evaluate('document.activeElement.blur()');
-        await setRange('game-attacker-sims', 6);
-        await setRange('game-defender-sims', 6);
+        await setRange('game-attacker-elo', 2000);
+        await setRange('game-defender-elo', 2000);
         await idle();
         await click('#restart-btn');
 
@@ -526,13 +547,13 @@ async function main() {
             await chooseRules(rules);
             await choosePlayer('attacker', 'minimax');
             await choosePlayer('defender', 'minimax');
-            await setRange('ng-attacker-positions', 6);  // 100,000
-            await setRange('ng-defender-positions', 0);  // 100
+            await setRange('ng-attacker-elo', 2400);
+            await setRange('ng-defender-elo', 1000);
             await screenshot(`minimax_menu_${size}.png`);
             await click('#ng-start');
             await waitFor(`app.rules.name === "${rules}" && app.modelState === "ready"`, `the ${rules} game`, 60000);
-            check(await evaluate('document.getElementById("game-attacker-positions-value").textContent') === '100K' &&
-                await evaluate('document.getElementById("game-defender-positions-value").textContent') === '100', 'the sliders next to the board show its strength');
+            check(await evaluate('document.getElementById("game-attacker-elo-value").textContent') === '2400' &&
+                await evaluate('document.getElementById("game-defender-elo-value").textContent') === '1000', 'the boxes next to the board show its Elo');
             await waitFor('app.game.moveCount >= 8 && !app.animating || app.game.gameOver', '8 Minimax moves', 60000);
             check(await evaluate('app.history.every((entry, i) => entry.game.isLegalMove(i + 1 < app.history.length ? app.history[i + 1].lastMove : app.lastMove))'),
                 `Minimax plays both sides of ${rules} with legal moves`);
@@ -555,7 +576,7 @@ async function main() {
         const textBeforeIcon = (selector) => evaluate(`(() => { const label = document.querySelector('${selector}'); return label.querySelector('.text').getBoundingClientRect().right <= label.querySelector('.info-icon').getBoundingClientRect().left; })()`);
         check(await evaluate('getComputedStyle(document.getElementById("game-defender-mcts-info")).display') === 'none', 'the middle of the AI box is not on its "i"');
         check((await shown('defender')).includes('Change to Minimax') && await textBeforeIcon(otherAi('defender')), '"Change to Minimax" slides out of MCTS, and its "i" does not cover it');
-        check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), ai = box('${aiBox('defender')}'), strength = box('#game-defender-mcts label');
+        check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), ai = box('${aiBox('defender')}'), strength = box('#game-defender-strength label');
                 return Math.abs(ai.top - strength.top) < 1 && Math.abs(ai.width - strength.width) < 1 && box('${otherAi('defender')}').top >= strength.bottom - 1; })()`),
             'the AI and its strength are next to each other, equally wide, and what slides out covers neither');
         await screenshot('players_hover_ai.png');
@@ -565,7 +586,7 @@ async function main() {
         await choosePlayer('defender', 'human', 'game');
         await idle();
         // A long search ends at once when the position changes, and its move is not played
-        for (const side of ['attacker', 'defender']) await setRange(`game-${side}-positions`, 10);
+        await evaluate('window.usualCount = searchCount; searchCount = () => 10000000');  // no Elo takes this long
         const longSearch = 'minimax[currentSide()] && minimax[currentSide()].busy';
         const before = await evaluate('app.game.moveCount');
         await choosePlayer(await evaluate('currentSide()'), 'minimax', 'game');
@@ -576,7 +597,7 @@ async function main() {
         check(await evaluate('app.game.moveCount') === before && await evaluate('app.history.length') === before, 'and does not play its move');
         // Without a network, Minimax stands in for the NN + MCTS player
         await evaluate('app.modelState = "error"');
-        for (const side of ['attacker', 'defender']) await setRange(`game-${side}-positions`, 3);
+        await evaluate('searchCount = window.usualCount');
         await choosePlayer(await evaluate('currentSide()'), 'mcts', 'game');
         await waitFor(`app.game.moveCount === ${before + 1} && !app.animating`, 'Minimax to stand in');
         check((await evaluate('document.getElementById("status-line").textContent')).includes('Minimax instead'), 'Minimax stands in when the network is missing');
@@ -651,23 +672,19 @@ async function main() {
         check(await evaluate('newGameForm.rules.name') === 'copenhagen' &&
             await evaluate('newGameForm.model().id') === await evaluate('app.defaults.copenhagen'),
             'an 11x11 game defaults to Copenhagen and its model');
-        check(await evaluate('document.getElementById("ng-defender-sims").value') === '5' &&
-            await evaluate('document.getElementById("ng-defender-sims-value").textContent') === '300',
-            'the menu shows the simulations of the 11x11 board');
         // The players are chosen in the menu too: a human attacker against the network
         await choosePlayer('defender', 'mcts');
-        check(!(await hidden('ng-defender-mcts')) && await hidden('ng-attacker-mcts'), 'the menu shows the strength of an AI player');
-        await setRange('ng-defender-sims', 4);  // 100
+        check(!(await hidden('ng-defender-strength')) && await hidden('ng-attacker-strength'), 'the menu shows the strength of an AI player');
+        await setRange('ng-defender-elo', 2800);  // 13 simulations
         await click('#ng-start');
         await waitFor('app.rules.name === "copenhagen" && app.modelState === "ready"', 'the Copenhagen model', 60000);
         check(await evaluate('[...document.querySelectorAll("#board-ranks span")].map(s => s.textContent).join()') === '11,10,9,8,7,6,5,4,3,2,1' &&
             await evaluate('[...document.querySelectorAll("#board-files span")].map(s => s.textContent).join()') === 'a,b,c,d,e,f,g,h,i,j,k',
             'the 11x11 board shows coordinates 11..1 and a..k');
-        check(await evaluate('app.players.defender.type') === 'mcts' && await evaluate('app.players.defender.simsBySize[11]') === 100 &&
-            await evaluate('app.players.defender.simsBySize[7]') === 1000 &&
+        check(await evaluate('app.players.defender.type') === 'mcts' && await evaluate('app.players.defender.elo') === 2800 &&
             await evaluate('chosenPlayer("game-defender")') === 'mcts' &&
-            await evaluate('document.getElementById("game-defender-sims").value') === '4' &&
-            await evaluate('document.getElementById("game-defender-sims-value").textContent') === '100',
+            await evaluate('document.getElementById("game-defender-elo").value') === '2800' &&
+            await evaluate('document.querySelector("#game-defender-strength .slider .count").textContent') === '13 simulations',
             'the game gets the players of the menu, and the buttons next to the board show them');
         check(await hidden('model-warning'), 'no rules warning when the model plays its own rules');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'Copenhagen has corners and a throne');
@@ -700,12 +717,32 @@ async function main() {
         await click('#undo-btn');
         await idle();
         check(await evaluate('app.game.moveCount') === 0, 'undo returns to the human attacker\'s turn');
-        await setRange('game-attacker-sims', 0);  // 1 simulation
-        await setRange('game-defender-sims', 3);  // 30 simulations
+        await setRange('game-attacker-elo', 2200);  // 1 simulation
+        await setRange('game-defender-elo', 3000);  // 29 simulations
         await choosePlayer('attacker', 'mcts', 'game');
         await choosePlayer('defender', 'mcts', 'game');
         await waitFor('app.game.moveCount >= 6 || app.game.gameOver', '6 AI moves', 120000);
-        check(true, `AI against AI plays with 1 and 30 simulations (${(await evaluate('app.msPerCall')).toFixed(2)} ms per network call)`);
+        check(true, `AI against AI plays with 1 and 29 simulations (${(await evaluate('app.msPerCall')).toFixed(2)} ms per network call)`);
+        // An AI makes exactly its own simulations: none are left to it by its opponent or by the eval bar
+        const used = async (moves) => {
+            await evaluate(`window.used = []; client.usualSearch = client.usualSearch || client.search;
+                client.search = function (game, params, onProgress) {
+                    const job = this.usualSearch(game, params, onProgress), ofAI = isAITurn();
+                    job.promise.then(({ stats, stopped }) => { if (ofAI && stats && !stopped) used.push(params.sims + ':' + stats.visits); });
+                    return job;
+                }; null`);
+            await waitFor(`used.length >= ${moves}`, 'the searches of the AI', 60000);
+            return evaluate('[...new Set(used)].sort().join()');
+        };
+        await click('#restart-btn');
+        check(await used(6) === '1:1,29:29', 'in a game between them, MCTS with 1 simulation really makes 1, and with 29 makes 29');
+        await choosePlayer('attacker', 'human', 'game');
+        await setRange('game-defender-elo', 2400);  // 3 simulations
+        await click('#restart-btn');
+        await waitFor('!isAITurn() && !app.animating && app.analysis.stats && app.analysis.stats.visits >= 300', 'the analysis of the eval bar', 60000);
+        await evaluate('used.length = 0; playMove(app.analysis.stats.children.reduce((x, y) => (y.visits > x.visits ? y : x)).move)');
+        check(await used(1) === '3:3', 'and after a move the eval bar has searched deeply, MCTS with 3 simulations makes 3');
+        await choosePlayer('attacker', 'mcts', 'game');
         await click('#menu-btn');
         await idle();
         const pausedAt = await evaluate('app.game.moveCount');
@@ -763,15 +800,14 @@ async function main() {
             await tap(head('attacker'));
             await out(otherHead('attacker'));
             check(await evaluate('app.players.attacker.type') === 'human' && await inScreen(otherHead('attacker')), `on a ${width}x${height} phone a tap on the head brings the machine head out`);
-            await setRange('game-attacker-sims', 7);  // 3000: it does not move at once
             await tap(otherHead('attacker'));
             await waitFor('app.players.attacker.type === "mcts"', 'the tap on the machine head', 3000);
             check(await fits() && await inScreen('#attacker-side') && await inScreen('#buttons-container'), 'a tap on that lets a machine play, and everything still fits');
-            await tap('#game-attacker-mcts label');
-            await out('#game-attacker-mcts .slider');
-            check(await inScreen('#game-attacker-mcts .slider') && await fits(), 'a tap on the simulations brings the slider out');
+            await tap('#game-attacker-strength label');
+            await out('#game-attacker-strength .slider');
+            check(await inScreen('#game-attacker-strength .slider') && await inScreen('#game-attacker-strength .slider .count') && await fits(), 'a tap on the Elo brings the slider out, with the number of simulations');
             await tap(`${aiBox('attacker')} .info-icon`);
-            check(await inScreen('#game-attacker-mcts-info') && !(await evaluate('document.querySelector("#game-attacker-mcts").matches(".open")')), 'a tap on the "i" explains MCTS on the screen, and lets the slider in');
+            check(await inScreen('#game-attacker-mcts-info') && !(await evaluate('document.querySelector("#game-attacker-strength").matches(".open")')), 'a tap on the "i" explains MCTS on the screen, and lets the slider in');
             await screenshot(`phone_player_${width}.png`);
             await tap('#variant-label');
             await choosePlayer('attacker', 'human', 'game');

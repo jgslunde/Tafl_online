@@ -54,7 +54,7 @@ class SearchClient {
 
     /**
      * Search a position. params: {sims (0 = until cancelled), cPuct, fpuReduction, discount,
-     * progressMs, maxSims}. Returns {id, promise}.
+     * progressMs, maxSims, newTree}. Returns {id, promise}.
      */
     search(game, params, onProgress) {
         return this._send({ type: 'search', state: game.toState(), params }, onProgress);

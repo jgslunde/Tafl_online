@@ -166,20 +166,24 @@ const RULESET_INFO = {
         ],
     },
 };
-// Logarithmic steps for the play and analysis simulation sliders (1 evaluates the root with the
-// network once, choosing moves from its priors without looking ahead)
+// Logarithmic steps for the slider of the analysis simulations
 const SIM_STEPS = [1, 3, 10, 30, 100, 300, 1000, 3000];
-// Default simulations per board size, for the AI players and the analysis: nearest step to those
-// of the training runs' evaluation games (800, 400 and 400)
+// Default simulations of the analysis per board size: nearest step to those of the training runs'
+// evaluation games (800, 400 and 400)
 const DEFAULT_SIMS = { 7: 1000, 9: 300, 11: 300 };
 // Endless analysis stops here: the search tree grows with every simulation
 const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
 // The rule set of each board size that Minimax has a network for. It is offered for these only:
 // without its network it plays much weaker.
 const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
-// Strength levels of Minimax: the positions it visits per move (the last takes some 3 to 7 s on a
-// desktop computer)
-const MINIMAX_POSITIONS = [100, 300, 1000, 3000, 10000, 30000, 100000, 300000, 1000000, 3000000, 10000000];
+// The strength of an AI that searches N simulations (MCTS) or positions (Minimax) per move, on each board
+// size: Elo = a + b · log10(N). It is a fit, with typical errors of 19, 41 and 56 Elo for Minimax and of
+// 36, 53 and 111 Elo for MCTS (7x7, 9x9 and 11x11). Below a, less than one simulation would be needed;
+// above `highest`, a move would take much more than a minute on a desktop computer.
+const ELO_FIT = {
+    minimax: { 7: { a: 548, b: 519 }, 9: { a: -349, b: 927 }, 11: { a: -439, b: 1055 } },
+    mcts: { 7: { a: 1378, b: 301, highest: 3000 }, 9: { a: 1712, b: 385, highest: 3400 }, 11: { a: 2168, b: 571 } },
+};
 const SLIDE_MS = 400;
 const FADE_MS = 300;
 const PREFS_KEY = 'tafl-prefs-v2';
@@ -206,9 +210,8 @@ const app = {
     msPerCall: null,
     searchParams: modelSearchSettings(null),
     players: {
-        // minimaxLevel is an index into MINIMAX_POSITIONS
-        attacker: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 4 },
-        defender: { type: 'human', simsBySize: { ...DEFAULT_SIMS }, minimaxLevel: 4 },
+        attacker: { type: 'human', elo: 2000 },
+        defender: { type: 'human', elo: 2000 },
     },
     evalBar: true,        // on or off
     suggestions: false,   // on or off
@@ -261,12 +264,11 @@ function readSimSlider(sliderId) {
     return SIM_STEPS[idx];
 }
 
-/** Show a Minimax level on its slider, and the positions it stands for (as 300, 30K or 10M). */
-function setMinimaxSlider(sliderId, valueId, level) {
-    const text = MINIMAX_POSITIONS[level].toLocaleString('en', { notation: 'compact' });
-    $(sliderId).value = level;
-    $(sliderId).setAttribute('aria-valuetext', text);
-    $(valueId).textContent = text;
+/** The simulations (MCTS) or positions (Minimax) per move that give this Elo, to 2 significant digits. */
+function searchCount(type, size, elo) {
+    const { a, b } = ELO_FIT[type][size];
+    const n = 10 ** ((elo - a) / b);
+    return n < 10 ? Math.max(1, Math.round(n)) : Number(n.toPrecision(2));
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -511,8 +513,8 @@ function setUpBoard(rules) {
 function newGame(rules, model) {
     setUpBoard(rules);
     document.title = rulesetTitle(app.rules);
-    // An AI that cannot play these rules has been replaced (updatePlayerChoice)
-    for (const side of SIDES) app.players[side].type = chosenPlayer(`game-${side}`);
+    // An AI or an Elo that is not possible under these rules has been replaced (updatePlayerChoice)
+    for (const side of SIDES) readPlayer(`game-${side}`, app.players[side]);
     updateHelp();
     // A model that failed to load gets another try with every new game
     if (model !== app.model || app.modelState === 'error') selectModel(model);
@@ -568,7 +570,7 @@ async function runAI(token) {
         if (config.type !== 'minimax') showStatus('No network available: the AI plays with Minimax instead.', true);
         setThinking(true);
         try {
-            const result = await runMinimax(currentSide(), MINIMAX_POSITIONS[config.minimaxLevel]);
+            const result = await runMinimax(currentSide(), searchCount('minimax', app.size, config.elo));
             if (token !== app.token) return;
             move = result.move;
         } catch (error) {
@@ -580,7 +582,8 @@ async function runAI(token) {
         return;
     } else if (config.type === 'mcts' && app.modelState === 'ready') {
         setThinking(true);
-        const job = client.search(app.game, { ...app.searchParams, sims: config.simsBySize[app.size], progressMs: 200 }, (stats) => {
+        const sims = searchCount('mcts', app.size, config.elo);
+        const job = client.search(app.game, { ...app.searchParams, sims, progressMs: 200, newTree: true }, (stats) => {
             if (token === app.token) showSearchStats(stats);
         });
         let result = null;
@@ -1303,7 +1306,7 @@ function fillModelSelect(select, size, selected) {
     select.value = selected && selected.size === size ? selected.id : models[0].id;
 }
 
-// The buttons and sliders of a player: copies of the template player-choice in index.html, for both
+// The buttons and the slider of a player: copies of the template player-choice in index.html, for both
 // sides in the main menu (prefix ng-attacker, ng-defender) and in the game (game-attacker, game-defender)
 
 /** A radio button of a player: group 'player' (human, machine) or 'ai' (minimax, mcts). */
@@ -1315,16 +1318,15 @@ function chosenPlayer(prefix) {
     return playerRadio(prefix, 'ai', 'minimax').checked ? 'minimax' : 'mcts';
 }
 
-/** Set the buttons and sliders to a player of app.players, under these rules. */
+/** Set the buttons and the slider to a player of app.players, under these rules. */
 function showPlayer(prefix, player, rules) {
     playerRadio(prefix, 'player', player.type === 'human' ? 'human' : 'machine').checked = true;
     if (player.type !== 'human') playerRadio(prefix, 'ai', player.type).checked = true;
-    setSimSlider(`${prefix}-sims`, `${prefix}-sims-value`, player.simsBySize[rules.board_size]);
-    setMinimaxSlider(`${prefix}-positions`, `${prefix}-positions-value`, player.minimaxLevel);
+    $(`${prefix}-elo`).value = player.elo;
     updatePlayerChoice(prefix, rules);
 }
 
-/** Offer the AIs that can play these rules, and show what belongs to the chosen player. */
+/** Offer the AIs that can play these rules, and show what belongs to the chosen player and its Elo. */
 function updatePlayerChoice(prefix, rules) {
     const hasMinimax = rules.name === MINIMAX_RULESETS[rules.board_size];
     const hasModel = modelsForSize(rules.board_size).length > 0 && client !== null;
@@ -1337,15 +1339,32 @@ function updatePlayerChoice(prefix, rules) {
     if (!hasMinimax && !hasModel) playerRadio(prefix, 'player', 'human').checked = true;
     const type = chosenPlayer(prefix);
     $(`${prefix}-ai`).classList.toggle('hidden', type === 'human');
-    $(`${prefix}-mcts`).classList.toggle('hidden', type !== 'mcts');
-    $(`${prefix}-minimax`).classList.toggle('hidden', type !== 'minimax');
+    $(`${prefix}-strength`).classList.toggle('hidden', type === 'human');
+    if (type === 'human') return;
+    // MCTS cannot reach the ends of the slider, where it would need less than one simulation or too much time
+    const slider = $(`${prefix}-elo`);
+    const min = Number(slider.min), max = Number(slider.max), step = Number(slider.step);
+    const fit = ELO_FIT[type][rules.board_size];
+    const lowest = Math.max(min, Math.ceil(fit.a / step) * step);
+    const highest = fit.highest || max;
+    const elo = Math.min(highest, Math.max(lowest, Number(slider.value)));
+    const count = searchCount(type, rules.board_size, elo);
+    const text = `${count.toLocaleString('en', { notation: 'compact' })} ` +
+        `${type === 'mcts' ? 'simulation' : 'position'}${count === 1 ? '' : 's'}`;
+    slider.value = elo;
+    // For the colours of its track (styles.css)
+    for (const [name, value] of [['--lowest', lowest], ['--highest', highest], ['--at', elo]]) {
+        slider.style.setProperty(name, (value - min) / (max - min));
+    }
+    slider.setAttribute('aria-valuetext', `Elo ${elo}, ${text} per move`);
+    $(`${prefix}-elo-value`).textContent = elo;
+    for (const el of document.querySelectorAll(`#${prefix}-strength .count`)) el.textContent = text;
 }
 
-/** Copy the buttons and sliders to a player of app.players. */
-function readPlayer(prefix, player, size) {
+/** Copy the buttons and the slider to a player of app.players. */
+function readPlayer(prefix, player) {
     player.type = chosenPlayer(prefix);
-    player.simsBySize[size] = readSimSlider(`${prefix}-sims`);
-    player.minimaxLevel = Number($(`${prefix}-positions`).value);
+    player.elo = Number($(`${prefix}-elo`).value);
 }
 
 function updateSearchControls() {
@@ -1419,7 +1438,7 @@ function closeMenu() {
 }
 
 function startGameFromMenu() {
-    for (const side of SIDES) readPlayer(`ng-${side}`, app.players[side], newGameForm.rules.board_size);
+    for (const side of SIDES) readPlayer(`ng-${side}`, app.players[side]);
     app.evalBar = $('ng-eval').checked;
     app.suggestions = $('ng-suggestions').checked;
     $('menuText').classList.add('hidden');
@@ -1519,24 +1538,21 @@ function savePrefs() {
 }
 
 function applyPrefs(prefs) {
-    // Simulations are kept per board size (older preferences had one count for all sizes; those
-    // are ignored, so the defaults apply)
-    const readSims = (target, saved) => {
-        for (const size of Object.keys(DEFAULT_SIMS)) {
-            if (saved && Number.isFinite(saved[size]) && saved[size] > 0) target[size] = snapSims(saved[size]);
-        }
-    };
     for (const side of SIDES) {
         const p = prefs.players && prefs.players[side];
         if (!p) continue;
         if (['human', 'mcts', 'minimax'].includes(p.type)) app.players[side].type = p.type;
-        readSims(app.players[side].simsBySize, p.simsBySize);
-        if (MINIMAX_POSITIONS[p.minimaxLevel]) app.players[side].minimaxLevel = p.minimaxLevel;
+        if (Number.isFinite(p.elo)) app.players[side].elo = p.elo;
     }
     if (typeof prefs.evalBar === 'boolean') app.evalBar = prefs.evalBar;
     if (typeof prefs.suggestions === 'boolean') app.suggestions = prefs.suggestions;
     if (Number.isFinite(prefs.temperature)) app.temperature = prefs.temperature;
-    readSims(app.analysisSimsBySize, prefs.analysisSimsBySize);
+    // Simulations are kept per board size (older preferences had one count for all sizes; those
+    // are ignored, so the defaults apply)
+    const saved = prefs.analysisSimsBySize;
+    for (const size of Object.keys(DEFAULT_SIMS)) {
+        if (saved && Number.isFinite(saved[size]) && saved[size] > 0) app.analysisSimsBySize[size] = snapSims(saved[size]);
+    }
     app.continuous = Boolean(prefs.continuous);
     if (prefs.modelBySize && typeof prefs.modelBySize === 'object') app.modelBySize = { ...prefs.modelBySize };
     showPlayOptions();
@@ -1571,19 +1587,11 @@ function bindEvents() {
     boardEl.addEventListener('mousedown', (event) => event.preventDefault());
 
     for (const side of SIDES) {
-        for (const prefix of [`ng-${side}`, `game-${side}`]) {
-            $(`${prefix}-sims`).addEventListener('input', () => {
-                setSimSlider(`${prefix}-sims`, `${prefix}-sims-value`, readSimSlider(`${prefix}-sims`));
-            });
-            $(`${prefix}-positions`).addEventListener('input', (event) => {
-                setMinimaxSlider(`${prefix}-positions`, `${prefix}-positions-value`, Number(event.target.value));
-            });
-        }
+        $(`ng-${side}`).addEventListener('input', () => updatePlayerChoice(`ng-${side}`, newGameForm.rules));
+        $(`game-${side}`).addEventListener('input', () => updatePlayerChoice(`game-${side}`, app.rules));
         // In the menu the choice counts when the game starts, next to the board at once
-        $(`ng-${side}`).addEventListener('change', () => updatePlayerChoice(`ng-${side}`, newGameForm.rules));
         $(`game-${side}`).addEventListener('change', (event) => {
-            updatePlayerChoice(`game-${side}`, app.rules);
-            readPlayer(`game-${side}`, app.players[side], app.size);
+            readPlayer(`game-${side}`, app.players[side]);
             savePrefs();
             if (event.target.type === 'radio') onPositionChanged();  // a new strength counts from the next move
         });
@@ -1646,11 +1654,7 @@ function bindEvents() {
 
     // Main menu
     $('ng-size').addEventListener('change', (event) => {
-        const size = Number(event.target.value);
-        for (const side of SIDES) {
-            setSimSlider(`ng-${side}-sims`, `ng-${side}-sims-value`, app.players[side].simsBySize[size]);
-        }
-        chooseMenuRules(RULESETS[DEFAULT_RULESETS[size]]);
+        chooseMenuRules(RULESETS[DEFAULT_RULESETS[event.target.value]]);
     });
     $('change-rules').addEventListener('click', openRulesScreen);
     $('ng-start').addEventListener('click', startGameFromMenu);

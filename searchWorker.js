@@ -5,9 +5,10 @@
  * Messages from the page (each with an id; searchClient.js wraps them in promises):
  *   {type: 'load', modelId, url, info}         load an ONNX model and its description
  *   {type: 'search', state, params}            MCTS from a position (TaflGame.toState());
- *       params: {sims (0 = until stopped), cPuct, fpuReduction, discount, progressMs, maxSims}.
+ *       params: {sims (0 = until stopped), cPuct, fpuReduction, discount, progressMs, maxSims, newTree}.
  *       sims and maxSims count the root's visits, including those kept from the last search's
- *       tree when it holds the position (as mcts.py does with a kept root)
+ *       tree when it holds the position (as mcts.py does with a kept root). newTree keeps nothing:
+ *       for the AI players, whose strength would else depend on the searches before
  *   {type: 'evaluate', state}                  one network call: value, move priors, ending
  *                                              probabilities and plies left
  *   {type: 'cancel', ids}                      stop/drop jobs (all jobs if ids is missing)
@@ -136,7 +137,7 @@ async function search(job) {
     const game = Tafl.TaflGame.fromState(state);
     requireModel(game);
     // A tree searched with other settings is not kept
-    if (!tree || tree.cPuct !== params.cPuct || tree.fpuReduction !== params.fpuReduction || tree.discount !== params.discount) {
+    if (params.newTree || !tree || tree.cPuct !== params.cPuct || tree.fpuReduction !== params.fpuReduction || tree.discount !== params.discount) {
         tree = new TaflMCTS.MCTS(model.evaluator.evaluate, params);
     }
     tree.moveRootTo(game);

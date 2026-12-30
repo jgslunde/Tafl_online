@@ -14,7 +14,7 @@ http://localhost:8000). It does not work from `file://`, because it uses a Web W
 | `tafl.js` | Rules engine: the named rule sets, board as an `Int8Array`, captures (shieldwall included), exit fort, encirclement, repetition, network input planes, policy index, the first move that wins at once. A port of `tafl.py` and `features.py`. |
 | `mcts.js` | Tree search guided by the network, a port of `mcts.py` (FPU, discount, temperature and tree reuse as in Python). |
 | `network.js` | Runs an ONNX model, building its input from the model's `.json` description. Of its four outputs the search uses the policy and the value; the ending probabilities and the moves left show in a card on the eval bar. |
-| `searchWorker.js`, `searchClient.js` | The network and the search run in a Web Worker, which keeps the last search's tree for the next search; the client wraps the worker in promises. |
+| `searchWorker.js`, `searchClient.js` | The network and the search run in a Web Worker, which keeps the last search's tree for the next analysis (not for the AI players); the client wraps the worker in promises. |
 | `script.js`, `index.html`, `styles.css` | The page: board, input, game set-up, AI players (a move that wins at once is played without a search), eval bar, move suggestions. |
 | `engine/` | The Minimax AI: an alpha-beta search with a small network, in C++ compiled to WebAssembly, and the Web Worker that runs it. It is a copy of a build made in another repository, see "Updating Minimax". |
 | `models.json` | The models the page offers, and the default model for each rule set. |
@@ -54,10 +54,12 @@ Minimax has a network for one rule set of each board size: `brandubh_2_5w`, `sam
 `copenhagen`. It could play the others too, but much weaker, so the page offers it for these three only.
 When a network for another rule set replaces one of them, change `MINIMAX_RULESETS` in `script.js`.
 
-Its strength is the number of positions it visits per move (`MINIMAX_POSITIONS` in `script.js`), so it
-plays equally well on slow and fast devices. The attackers and the defenders each have their
-own worker, because a weak player would otherwise find the results of a deeper search in the engine's
-memory.
+Its strength is the number of positions it visits per move, so it plays equally well on slow and fast
+devices. The page shows it as an Elo, and the simulations of MCTS too. `ELO_FIT` in `script.js` has the
+formula for both, which no longer holds after a change of the engine or of a default network.
+
+The attackers and the defenders each have their own worker, because a weak player would otherwise find
+the results of a deeper search in the engine's memory.
 
 ## Tests
 

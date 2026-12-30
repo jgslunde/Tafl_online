@@ -157,8 +157,7 @@ body {
 
 /* The boxes show the current settings; the other choice or the slider slides out of them. The setting
    in use is the label whose radio button is checked. */
-.change,
-.short {
+.change {
     display: none;
 }
 
@@ -173,12 +172,12 @@ body {
         column-gap: var(--gap);
     }
 
-    .long {
+    .difficulty label .count {
         display: none;
     }
 
-    .short {
-        display: block;
+    .difficulty label {
+        flex-wrap: nowrap;
     }
 
     .choices,
@@ -1183,13 +1182,70 @@ button.ruleset-title {
 }
 
 .difficulty label {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
     font-size: 1.6vh;
-    display: block;
     margin-bottom: 3px;
+}
+
+/* The number of simulations or positions: next to the Elo in the menu, above the slider next to the board */
+.count {
+    color: #999;
+}
+
+.menu-grid .slider .count {
+    display: none;
 }
 
 .difficulty input {
     width: 100%;
+}
+
+/* The Elo slider: its track is blue up to the thumb and light after it, and dark at the ends the thumb
+   cannot reach. --lowest, --highest and --at are fractions of the way of the thumb (updatePlayerChoice
+   in script.js), which leaves half a thumb at both ends of the track. */
+.elo {
+    --thumb: 1.8vh;
+    --way: (100% - var(--thumb));
+    --low: calc(min(var(--lowest) * 100vw, var(--thumb) / 2) + var(--lowest) * var(--way));
+    --high: calc(100% - min((1 - var(--highest)) * 100vw, var(--thumb) / 2) - (1 - var(--highest)) * var(--way));
+    --middle: calc(var(--thumb) / 2 + var(--at) * var(--way));
+    --track: linear-gradient(to right, #343b45 var(--low), #5b8fd9 var(--low) var(--middle),
+        #ddd var(--middle) var(--high), #343b45 var(--high));
+    appearance: none;
+    height: var(--thumb);
+    background: none;
+    cursor: pointer;
+}
+
+.elo::-webkit-slider-runnable-track {
+    height: calc(var(--thumb) * 0.4);
+    border-radius: var(--thumb);
+    background: var(--track);
+}
+
+.elo::-moz-range-track {
+    height: calc(var(--thumb) * 0.4);
+    border-radius: var(--thumb);
+    background: var(--track);
+}
+
+.elo::-webkit-slider-thumb {
+    appearance: none;
+    width: var(--thumb);
+    height: var(--thumb);
+    margin-top: calc(var(--thumb) * -0.3);
+    border-radius: 50%;
+    background: #8fb0e0;
+}
+
+.elo::-moz-range-thumb {
+    width: var(--thumb);
+    height: var(--thumb);
+    border: none;
+    border-radius: 50%;
+    background: #8fb0e0;
 }
 
 .range-ends {
@@ -1391,7 +1447,7 @@ button.ruleset-title {
 
         .slider {
             padding: 7px 8px 5px;
-            font-size: min(12px, 3.2vw);  /* "Simulations per move" on one line */
+            font-size: 12px;
         }
     }
 
@@ -1523,6 +1579,10 @@ button.ruleset-title {
     /* One switch per line */
     .menu-grid:has(.switch) {
         grid-template-columns: 1fr;
+    }
+
+    .elo {
+        --thumb: 18px;
     }
 
     .difficulty label,
@@ -1693,9 +1753,9 @@ button.ruleset-title {
     }
 }
 
-/* On short phones the box of the slider has no title, so it ends on the screen */
+/* On short phones the box of the slider does not name its ends, so it ends on the screen */
 @media only screen and (max-width: 768px) and (max-height: 650px) {
-    #player-names .slider .short {
+    #player-names .slider .range-ends {
         display: none;
     }
 }
