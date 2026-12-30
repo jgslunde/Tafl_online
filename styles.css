@@ -758,7 +758,7 @@ button.small-btn {
 }
 
 #board .piece.fading {
-    animation: fadeOut 0.3s ease-out forwards;
+    animation: fadeOut ease-out forwards;
 }
 
 /* Hover only on devices that can hover, and only on the human player's own pieces */
@@ -835,7 +835,7 @@ button.small-btn {
     white-space: nowrap;
 }
 
-/* The floating piece of a move animation */
+/* The floating piece of a move animation. script.js sets how long it takes (SLIDE_MS), and FADE_MS for captures */
 .moving-piece {
     position: fixed;
     display: flex;
@@ -843,7 +843,7 @@ button.small-btn {
     justify-content: center;
     pointer-events: none;
     z-index: 1000;
-    transition: left 0.4s ease-in-out, top 0.4s ease-in-out;
+    transition: left ease-in-out, top ease-in-out;
 }
 
 /* Drag and drop. On touch screens the board does not scroll the page, so a finger can drag pieces. */
@@ -1806,7 +1806,7 @@ button.ruleset-title {
         }
 
         .slider {
-            padding: 7px 8px 5px;
+            padding: 7px 6px 5px;
             font-size: 12px;
         }
     }
@@ -2257,6 +2257,15 @@ button.ruleset-title {
 
     #winMessage small {
         font-size: 14px;
+    }
+}
+
+/* On very narrow phones the longest count needs smaller letters to stay in its column */
+@media only screen and (max-width: 350px) {
+    .menu-grid > div:not(.analysis) .count,
+    #player-names .slider .count {
+        font-size: 9px;
+        letter-spacing: -0.4px;
     }
 }
 

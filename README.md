@@ -61,13 +61,19 @@ network. It no longer holds after a change of the engine or of a default network
 `sami_tablut` and `copenhagen` in `models.json`). Players have old Elos in their browsers: when the scale
 changes, change `PREFS_KEY` too.
 
+The formula of MCTS holds from 3 simulations on (`weakestSearch`). Weaker players have 1 simulation, which
+only asks the network about the position on the board. Then `chooseMove` in `mcts.js` uses the network's
+probabilities for the moves in place of the visits, and the temperature sets the strength (`weak`). A new
+default network needs new numbers for both.
+
 The attackers, the defenders, the eval bar and the move suggestions each have their own worker, because a
 weak player would otherwise find the results of a deeper search in the engine's memory.
 
 For the move suggestions the engine lists its best moves (`bestMoves`): 3 on 7x7, 4 on 9x9 and 5 on 11x11
 (`MAX_ARROWS`). A list of N moves takes N ** `LIST_POWER` times as many positions as finding only the best
-one. `SHARE_POINTS` turns their scores into the strength of the arrows; it depends on the scale of the
-scores, so check it after a change of the networks. All are in `script.js`.
+one. For both AIs, a move has an arrow if its score on the page is at most `MAX_GAP` worse than that of the
+best move. The visits of MCTS often go almost all to one of two equal moves, so its limits for them are low
+(`MIN_VISITS`, `MIN_VISIT_SHARE`). All are in `script.js`.
 
 ## Tests
 

@@ -185,47 +185,60 @@ const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen
 // The strength of an AI that searches N positions (Minimax) or simulations (MCTS) per move, on each board size:
 //     Elo = peak - gap / (1 + (N / middle) ^ power)
 // The scale is that of the players of aagenielsen.dk, where about 1500 is average. The numbers are from
-// RATINGS.md in the repository of Minimax. They hold for the default networks, and for a temperature that
-// falls from 1 to 0.5 or stays at 0.6. The Elo sliders go in steps of `step` from `lowest` to `highest`: below, the
-// formula has not been tested; above, a move would take MCTS about a minute or more on a desktop computer,
-// and Minimax gets hardly any stronger.
-// `weak` are the ratings of MCTS with 1 simulation and each of the WEAK_TEMPERATURES at the start of the
-// game, which fall to one half over the first `falling` moves. This is how it plays below weak[0].
+// RATINGS.md in the repository of Minimax. They hold for the default networks, and for a temperature of 0.6.
+// The Elo sliders go in steps of `step` from `lowest` to `highest`: below, the ratings have not been tested;
+// above, a move would take MCTS too long, and Minimax gets hardly any stronger.
+// MCTS searches from `weakestSearch` on, its rating with 3 simulations. Below, it has 1 simulation, which only
+// asks the network about the position on the board. Then the network's probabilities for the moves (the policy)
+// take the place of the visits, and the temperature sets the strength: `weak` are the ratings with each of the
+// WEAK_TEMPERATURES.
 const RATINGS = {
     7: {
-        step: 50, peak: 2086.7, falling: 20,
+        step: 50, peak: 2086.7,
         minimax: { gap: 2161.7, middle: 8.489, power: 0.4167, lowest: 1050, highest: 2050 },
-        mcts: { gap: 857.5, middle: 37.22, power: 0.3677, lowest: 1000, highest: 2050, weak: [1371, 1245, 1110, 975] },
+        mcts: {
+            gap: 622.2, middle: 218.0, power: 0.4780, lowest: 1000, highest: 2050, weakestSearch: 1536,
+            weak: [1495, 1450, 1388, 1311, 1239, 1155, 1100, 1062, 1019, 993],
+        },
     },
     9: {
-        step: 100, peak: 3818.6, falling: 30,
+        step: 100, peak: 3818.6,
         minimax: { gap: 5404.7, middle: 26.11, power: 0.2140, lowest: 1000, highest: 3500 },
-        mcts: { gap: 3078.5, middle: 175.9, power: 0.1694, lowest: 1000, highest: 2900, weak: [1583, 1212, 1008, 805] },
+        mcts: {
+            gap: 2477.3, middle: 1939, power: 0.2231, lowest: 1000, highest: 2900, weakestSearch: 1814,
+            weak: [1799, 1762, 1665, 1528, 1331, 1108, 951],
+        },
     },
     11: {
-        step: 100, peak: 3721.8, falling: 40,
+        step: 100, peak: 3721.8,
         minimax: { gap: 3567.0, middle: 271.6, power: 0.3624, lowest: 1000, highest: 3600 },
-        mcts: { gap: 2714.0, middle: 15.83, power: 0.2377, lowest: 1200, highest: 3200, weak: [1895, 1532, 1367, 1225, 1172] },
+        mcts: {
+            gap: 2014.3, middle: 174.6, power: 0.3037, lowest: 1000, highest: 3200, weakestSearch: 2162,
+            weak: [2135, 2026, 1878, 1743, 1548, 1355, 1147, 969],
+        },
     },
 };
-const WEAK_TEMPERATURES = [1, 1.5, 2, 3, 5];
-// The arrows of the suggestions: at most this many on each board size, for moves that count at least this
-// much of the best one
+const WEAK_TEMPERATURES = [0.2, 0.4, 0.6, 0.8, 1, 1.2, 1.4, 1.6, 2, 2.5];
+// The arrows of the suggestions: at most this many on each board size, for moves whose score, as shown on the
+// board, is at most MAX_GAP worse than that of the best move. MCTS judges moves by its visits more than by the
+// score, which is not reliable for a move that it hardly visited. So there the score may differ more, but a move
+// also needs MIN_VISITS, and this part of the visits of the best move
 const MAX_ARROWS = { 7: 3, 9: 4, 11: 5 };
-const ARROW_SHARE = 0.05;
+const MAX_GAP = { minimax: 0.1, mcts: 0.2 };
+const MIN_VISITS = 10;
+const MIN_VISIT_SHARE = 0.02;
 // To find N moves instead of only the best one, Minimax needs N ** LIST_POWER times the positions for the same
 // strength (from the numbers for 2 to 10 moves in IMPLEMENTATION.md in its repository)
 const LIST_POWER = 0.9;
-// Minimax gives the moves scores, where MCTS gives them visits. For the suggestions, a move that is d points
-// worse than the best one counts exp(-d / SHARE_POINTS) times as much. With these numbers there are about as
-// many arrows as with MCTS (2 to 3 on average). In an even position, the last arrow is for a move that is
-// 0.33 worse than the best one on the scale of the eval bar, or 0.16 on 11x11.
-const SHARE_POINTS = { 7: 60, 9: 60, 11: 30 };
 const DEFAULT_TEMPERATURE = 0.6;
-// The steps of the temperature sliders: small ones up to 1, then large ones, where the AIs get much weaker
-const TEMPERATURES = [...Array.from({ length: 21 }, (_, i) => i / 20), 1.5, 2, 2.5, 3, 4, 5, 7, 10];
-const SLIDE_MS = 400;
-const FADE_MS = 300;
+// The steps of the temperature sliders: small ones up to 1, then larger ones, where the AIs get much weaker
+const TEMPERATURES = [...Array.from({ length: 21 }, (_, i) => i / 20), 1.25, 1.5, 1.75, 2, 2.25, 2.5, 2.75, 3];
+// How long a piece slides to its square, slowly enough to see where it goes, and how long captured pieces fade
+// out after that. When both are over, a machine starts at once. Only between two machines there is a pause, to
+// see where one move ends
+const SLIDE_MS = 500;
+const FADE_MS = 375;
+const PAUSE_MS = 100;
 const PREFS_KEY = 'tafl-prefs-v3';
 
 const $ = (id) => document.getElementById(id);
@@ -269,9 +282,13 @@ const app = {
     paused: true,         // the menu is open: no AI moves and no analysis
     token: 0,             // changes with every position change; async work checks it
     epoch: 0,             // changes when the game is replaced (undo, restart): stops animations
-    animating: false,
+    animating: false,     // the last move is being animated: the screen does not show the current position yet
+    arrival: null,        // the promise of that animation (animateMove)
     analysisJobs: [],     // jobs of the search worker for the current position
-    suggested: null,      // the moves for the suggestions, [{move, weight, q}], or null
+    evaluation: null,     // what the eval bar shows: {value, detail, text, leader} (setEval)
+    // The moves for the suggestions, from the best one on, or null: [{move, q (value for the player to move, or
+    // null), share (part of the search of MCTS, or null for Minimax)}]
+    suggested: null,
     outlook: null,        // what the network expects (evaluate in searchWorker.js), or null
 };
 
@@ -287,20 +304,20 @@ try {
  * for the suggestions, which need a list of moves, Minimax needs more.
  */
 function searchCount(type, size, elo, forSuggestions = false) {
-    if (type === 'mcts' && elo < RATINGS[size].mcts.weak[0]) return 1;
+    if (type === 'mcts' && elo < RATINGS[size].mcts.weakestSearch) return 1;
     const { gap, middle, power } = RATINGS[size][type];
     const moves = forSuggestions && type === 'minimax' ? MAX_ARROWS[size] : 1;
     const n = middle * (gap / (RATINGS[size].peak - elo) - 1) ** (1 / power) * moves ** LIST_POWER;
     return n < 10 ? Math.max(1, Math.round(n)) : Number(n.toPrecision(2));
 }
 
-/** The temperature at the start of the game that makes MCTS with 1 simulation as weak as this Elo, or null if more simulations do. */
+/** The temperature that gives MCTS this Elo with 1 simulation, or null if it takes more simulations. */
 function weakTemperature(size, elo) {
-    const ratings = RATINGS[size].mcts.weak;
-    if (elo >= ratings[0]) return null;
-    elo = Math.max(elo, ratings[ratings.length - 1]);
+    const { weak: ratings, weakestSearch } = RATINGS[size].mcts;
+    if (elo >= weakestSearch) return null;
+    elo = Math.min(ratings[0], Math.max(ratings[ratings.length - 1], elo));
     // Between the two ratings around this Elo, in proportion
-    const i = ratings.findIndex(rating => rating <= elo);
+    const i = Math.max(1, ratings.findIndex(rating => rating <= elo));
     const share = (ratings[i - 1] - elo) / (ratings[i - 1] - ratings[i]);
     return WEAK_TEMPERATURES[i - 1] + share * (WEAK_TEMPERATURES[i] - WEAK_TEMPERATURES[i - 1]);
 }
@@ -490,7 +507,7 @@ function selectModel(model) {
         const { eval: evalBar, suggestions } = app.analysis;
         const mctsHasWork = aiSearchesNow() || [evalBar, suggestions].some(a => a.on && analysisType(a, app.rules) === 'mcts');
         if (mctsHasWork) onPositionChanged();
-        else if (evalBar.on && !app.paused && !app.animating && !app.game.gameOver) startOutlook();
+        else if (evalBar.on && !app.paused && !app.game.gameOver) startOutlook();
     }).catch((error) => {
         if (app.model !== model) return;
         app.modelState = 'error';
@@ -559,57 +576,68 @@ function invalidate() {
     setThinking(false);
 }
 
-/** After every change of position (or of who plays): show it, then let the AI move or analyse. */
+/**
+ * After every change of position (or of who plays): show it, and let the analysis and a machine start on it.
+ * While a move is still being animated they start too, and the screen follows at the end (animateMove).
+ */
 function onPositionChanged() {
-    if (app.animating) return;  // playMove calls this when its animation is done
     invalidate();
-    const token = app.token;
-    app.selected = -1;
     app.suggested = app.outlook = null;
-    render();
-    clearSuggestions();
-    updateTurnLabels();
+    resetEval();
     updateMoves();
+    if (!app.animating) showPosition();
+    // While the menu is open the game waits; closing the menu calls this again
+    if (app.paused || app.game.gameOver) return;
+    startAnalysis();
+    if (isAITurn() && !app.browsing) runAI(app.token);
+}
+
+/** Show the position, whose turn it is, and what the analysis has found out about it so far. */
+function showPosition() {
+    app.selected = -1;
+    render();
+    renderSuggestions();
+    updateTurnLabels();
     if (app.game.gameOver) {
         showGameOver();
         return;
     }
     hideOverlay();
-    resetEval();
-    // While the menu is open the game waits; closing the menu calls this again
-    if (app.paused) return;
-    startAnalysis();
-    if (isAITurn() && !app.browsing) {
-        const bothAI = SIDES.every(s => app.players[s].type !== 'human');
-        setTimeout(() => runAI(token), bothAI ? 300 : 30);
-    }
+    showEval();
+    showOutlook();
 }
 
+/** Let the machine to move play: it searches while the last move is still being animated, and moves after that. */
 async function runAI(token) {
-    if (token !== app.token || app.animating || !isAITurn()) return;
+    const search = findMove(token);
+    if (app.animating) await app.arrival;
+    if (SIDES.every(side => app.players[side].type !== 'human')) await new Promise(resolve => setTimeout(resolve, PAUSE_MS));
+    if (token !== app.token) return;
+    setThinking(true);
+    const move = await search;
+    if (token !== app.token || move === undefined) return;
+    setThinking(false);
+    if (move !== null) await playMove(move);
+}
+
+/** The move of the machine to move, null if it has none, or undefined if its search was stopped or cannot start yet. */
+async function findMove(token) {
     const config = app.players[currentSide()];
     // A move that wins at once is played without a search. Under its own rules the network gives
     // such a move a high prior (self-play trains it to), but under other rules it can miss it.
-    let move = app.game.winningMove();
-    if (move !== null) {
-        // played below
-    } else if (minimaxSearchesNow()) {
+    const winningMove = app.game.winningMove();
+    if (winningMove !== null) return winningMove;
+    if (minimaxSearchesNow()) {
         if (config.type !== 'minimax') showStatus('No network available: the AI plays with Minimax instead.', true);
-        setThinking(true);
         try {
             const nodes = searchCount('minimax', app.size, config.elo);
-            const result = await runMinimax(currentSide(), { nodes, temperature: app.temperature.minimax });
-            if (token !== app.token) return;
-            move = result.move;
+            return (await runMinimax(currentSide(), { nodes, temperature: app.temperature.minimax })).move;
         } catch (error) {
             console.error('[AI] Minimax failed:', error);
         }
     } else if (config.type === 'mcts' && app.modelState === 'loading') {
-        // The model's arrival calls onPositionChanged, which starts the AI again
-        setThinking(true);
-        return;
+        return undefined;  // the model's arrival calls onPositionChanged, which starts the AI again
     } else if (config.type === 'mcts' && app.modelState === 'ready') {
-        setThinking(true);
         const sims = searchCount('mcts', app.size, config.elo);
         const job = client.search(app.game, { ...app.searchParams, sims, progressMs: 200, newTree: true }, (stats) => {
             if (token === app.token) showSearchStats(stats);
@@ -621,19 +649,14 @@ async function runAI(token) {
             console.error('[AI] Search failed:', error);
             showStatus(`The AI's search failed: ${error.message}`, true);
         }
-        if (token !== app.token) return;
-        if (result && (result.cancelled || result.stopped)) return;
+        if (token !== app.token || (result && (result.cancelled || result.stopped))) return undefined;
         if (result) {
             showSearchStats(result.stats);
-            const weak = weakTemperature(app.size, config.elo);
-            const falling = Math.min(1, app.game.moveCount / RATINGS[app.size].falling);  // from 0 to 1
-            move = chooseMove(result.stats.children, weak === null ? app.temperature.mcts : weak * (1 - 0.5 * falling));
+            const move = chooseMove(result.stats.children, weakTemperature(app.size, config.elo) ?? app.temperature.mcts);
+            if (move !== null) return move;
         }
     }
-    if (token !== app.token) return;
-    setThinking(false);
-    if (move === null) move = fallbackMove();
-    if (move !== null) await playMove(move);
+    return token === app.token ? fallbackMove() : undefined;
 }
 
 /** A random move, for when neither the network nor Minimax can play. */
@@ -647,30 +670,34 @@ function fallbackMove() {
 /** Make a move on the board; `slide` animates the piece to its square (not after a drag and drop). */
 async function playMove(move, { slide = true } = {}) {
     if (app.animating || app.game.gameOver) return;
-    const epoch = app.epoch;
-    app.animating = true;
-    invalidate();
     app.selected = -1;
     clearSuggestions();
     render();
-    const from = moveFrom(move), to = moveTo(move);
-    if (slide) await slidePiece(from, to, pieceGlyph(app.game.board[from]));
-    if (epoch !== app.epoch) return;
-    app.history.push({ game: app.game.clone(), lastMove: app.lastMove });
+    // The position changes at once, so that the analysis and the next machine can start on it
+    const before = app.game.clone();
+    app.history.push({ game: before, lastMove: app.lastMove });
     // At an earlier position, the move played there before keeps the rest of the list; another one replaces it
     app.future = app.future.length && app.future[0].lastMove === move ? app.future.slice(1) : [];
     app.browsing = false;
-    const before = app.game.board.slice();
     const captured = app.game.makeMove(move);
     app.lastMove = move;
+    app.animating = true;
+    app.arrival = animateMove(move, before.board, captured, slide);
+    onPositionChanged();
+    await app.arrival;
+}
+
+/** Animate a move from the board before it, and then show the new position; resolves after that. */
+async function animateMove(move, boardBefore, captured, slide) {
+    const epoch = app.epoch;
+    if (slide) await slidePiece(moveFrom(move), moveTo(move), pieceGlyph(boardBefore[moveFrom(move)]));
+    if (epoch !== app.epoch) return;
     render();
     flashLastMove();
-    if (captured.length) {
-        await fadeOutPieces(captured.map(sq => [sq, pieceGlyph(before[sq])]));
-        if (epoch !== app.epoch) return;
-    }
+    if (captured.length) await fadeOutPieces(captured.map(sq => [sq, pieceGlyph(boardBefore[sq])]));
+    if (epoch !== app.epoch) return;
     app.animating = false;
-    onPositionChanged();
+    showPosition();
 }
 
 /** All positions of the game, [{game, lastMove}], from the start to the last move of the list. */
@@ -714,7 +741,7 @@ function showColors() {
     $('ng-attacker-color').textContent = app.invertColors ? 'white' : 'black';
     $('ng-defender-color').textContent = app.invertColors ? 'black' : 'white';
     drawBoardChoices();
-    if (app.game) render();
+    if (app.game && !app.animating) render();
 }
 
 /** Fill a table body with the squares and pieces of a game; returns {td, piece} for each square. */
@@ -901,7 +928,7 @@ function onPointerUp(event) {
 function onPointerCancel(event) {
     if (press && event.pointerId === press.pointerId) {
         endPress();
-        render();
+        if (!app.animating) render();
     }
 }
 
@@ -920,6 +947,7 @@ function cellRect(sq) {
     return app.cells[sq].td.getBoundingClientRect();
 }
 
+/** Slide a copy of a piece from one square to another; resolves when it has arrived. */
 function slidePiece(from, to, glyph) {
     return new Promise((resolve) => {
         const a = cellRect(from), b = cellRect(to);
@@ -928,14 +956,14 @@ function slidePiece(from, to, glyph) {
         floating.textContent = glyph;
         Object.assign(floating.style, {
             left: `${a.left}px`, top: `${a.top}px`, width: `${a.width}px`, height: `${a.height}px`,
-            fontSize: getComputedStyle(app.cells[from].td).fontSize,
+            fontSize: getComputedStyle(app.cells[from].td).fontSize, transitionDuration: `${SLIDE_MS}ms`,
         });
         document.body.appendChild(floating);
         app.cells[from].piece.textContent = '';
-        requestAnimationFrame(() => requestAnimationFrame(() => {
-            floating.style.left = `${b.left}px`;
-            floating.style.top = `${b.top}px`;
-        }));
+        // Reading its size puts it on the first square, so that the change below is a transition from there
+        void floating.offsetWidth;
+        floating.style.left = `${b.left}px`;
+        floating.style.top = `${b.top}px`;
         setTimeout(() => {
             floating.remove();
             resolve();
@@ -943,11 +971,13 @@ function slidePiece(from, to, glyph) {
     });
 }
 
+/** Fade out captured pieces, a list of [square, sign]; resolves when they are gone. */
 function fadeOutPieces(list) {
     const spans = list.map(([sq, glyph]) => {
         const span = document.createElement('span');
         span.className = 'piece fading';
         span.textContent = glyph;
+        span.style.animationDuration = `${FADE_MS}ms`;
         app.cells[sq].td.appendChild(span);
         return span;
     });
@@ -1045,7 +1075,7 @@ function startOutlook() {
 /** Restart the analysis after one of its settings changed, without disturbing a thinking AI. */
 function refreshAnalysis() {
     updateEvalVisibility();
-    if (app.paused || app.animating || app.game.gameOver) return;
+    if (app.paused || app.game.gameOver) return;
     if (client && app.analysisJobs.length) client.cancel(app.analysisJobs);
     app.analysisJobs = [];
     stopMinimax(false, ANALYSES);
@@ -1062,9 +1092,14 @@ function showSearchStats(stats, suffix = '') {
         setEval(toAttackerView(stats.value), `${stats.visits} position${stats.visits === 1 ? '' : 's'} analyzed${suffix}`);
     }
     if (suggestions.on && analysisType(suggestions, app.rules) === 'mcts') {
-        // With 1 simulation no child has been visited yet; show the network priors, as chooseMove does
+        // With 1 simulation no child has been visited yet; the network priors take their place, as in chooseMove
         const hasVisits = stats.children.some(c => c.visits > 0);
-        app.suggested = stats.children.map(c => ({ move: c.move, weight: hasVisits ? c.visits : c.prior, q: c.q }));
+        const weight = (c) => (hasVisits ? c.visits : c.prior);
+        const total = stats.children.reduce((sum, c) => sum + weight(c), 0);
+        const ranked = [...stats.children].sort((a, b) => weight(b) - weight(a));
+        app.suggested = ranked
+            .filter((c, i) => i === 0 || (c.visits >= MIN_VISITS && c.visits >= MIN_VISIT_SHARE * ranked[0].visits))
+            .map(c => ({ move: c.move, q: c.q, share: weight(c) / total }));
         renderSuggestions();
     }
 }
@@ -1082,10 +1117,7 @@ function showMinimax(key, result) {
         setEval(value, `${countText(result.nodes, 'position')} analyzed`, null, movesToWin < 1000 ? `${winner} win in ${countText(movesToWin, 'move')}` : null);
         return;
     }
-    // The first move is the best one. The score of another one can still be higher, from a less deep search
-    app.suggested = result.bestMoves.map(({ move, score }) => ({
-        move, q: valueOf(score), weight: Math.min(1, Math.exp((score - result.score) / SHARE_POINTS[app.size])),
-    }));
+    app.suggested = result.bestMoves.map(({ move, score }) => ({ move, q: valueOf(score), share: null }));
     renderSuggestions();
 }
 
@@ -1119,7 +1151,9 @@ function endingText(ending) {
     return ENDING_TEXT[ending];
 }
 
+/** Show app.outlook, also not while a move is being animated. */
 function showOutlook() {
+    if (app.animating) return;
     const nn = app.outlook;
     const list = $('outlook-endings');
     list.innerHTML = '';
@@ -1145,12 +1179,15 @@ function showOutlook() {
 }
 
 /**
- * A value in [-1, 1] as a chess-like score in pawns, such as "+0.31", by the "centipawn" conversion of
+ * A value in [-1, 1] as a chess-like score in pawns, such as 0.31, by the "centipawn" conversion of
  * Leela Chess Zero: 90 · tan(1.5637541897 · q) centipawns. Its constants make the scores look like a chess
  * engine's pawn scale: +1 at q = 0.54, +5 at q = 0.89, and at most ±128 (at q = ±1).
  */
+const pawns = (value) => 0.9 * Math.tan(1.5637541897 * value);
+
+/** The score for a value as a text. */
 function scoreText(value) {
-    const score = 0.9 * Math.tan(1.5637541897 * value);
+    const score = pawns(value);
     return `${score >= 0 ? '+' : ''}${score.toFixed(Math.abs(score) < 10 ? 2 : 1)}`;
 }
 
@@ -1162,6 +1199,14 @@ function scoreText(value) {
  * `leader` replace the number and who leads (for a proven win and a finished game).
  */
 function setEval(value, detail, text = null, leader = null) {
+    app.evaluation = { value, detail, text, leader };
+    showEval();
+}
+
+/** Show app.evaluation, unless a move is being animated: then the last one stays until the piece has arrived. */
+function showEval() {
+    if (app.animating) return;
+    const { value, detail, text, leader } = app.evaluation;
     updateEvalVisibility();
     const bar = $('eval-bar-container');
     const missing = value === null || value === undefined || Number.isNaN(value);
@@ -1233,26 +1278,25 @@ function drawArrow(move, strength, text) {
  */
 function renderSuggestions() {
     clearSuggestions();
-    if (!app.analysis.suggestions.on || !app.suggested || app.game.gameOver) return;
-    const total = app.suggested.reduce((sum, s) => sum + s.weight, 0);
-    if (total <= 0) return;
-    const best = [...app.suggested].sort((a, b) => b.weight - a.weight).slice(0, MAX_ARROWS[app.size]);
-    const isMcts = analysisType(app.analysis.suggestions, app.rules) === 'mcts';
+    if (!app.analysis.suggestions.on || !app.suggested || app.animating || app.game.gameOver) return;
+    const maxGap = MAX_GAP[analysisType(app.analysis.suggestions, app.rules)];
+    // How much worse each move is than the best one, the first of the list. The score of another move can still
+    // be higher, from a less thorough search
+    const best = app.suggested
+        .map(s => ({ ...s, gap: Math.max(0, pawns(app.suggested[0].q) - pawns(s.q)) }))
+        .filter(s => s.gap <= maxGap)
+        .slice(0, MAX_ARROWS[app.size]);
     // The longest arrow is drawn first, so that it does not hide a shorter one. One square along a rank changes
     // the number of the square by 1, one along a file by the size of the board
     const length = ({ move }) => {
         const steps = Math.abs(moveTo(move) - moveFrom(move));
         return steps < app.size ? steps : steps / app.size;
     };
-    for (const { move, weight, q } of [...best].sort((a, b) => length(b) - length(a))) {
-        const share = weight / best[0].weight;
-        if (share < ARROW_SHARE || (app.selected >= 0 && moveFrom(move) !== app.selected)) continue;
-        // From 1 for the best move to 0 for one that is just good enough. On this scale, the arrows of Minimax
-        // get weaker in proportion to the score that the move gives away
-        const strength = 1 - Math.log(share) / Math.log(ARROW_SHARE);
+    for (const { move, q, share, gap } of best.sort((a, b) => length(b) - length(a))) {
+        if (app.selected >= 0 && moveFrom(move) !== app.selected) continue;
         // MCTS has no value for a move that it did not visit
-        const texts = [q === null ? '' : scoreText(toAttackerView(q)), isMcts ? `${Math.round(100 * weight / total)}%` : ''];
-        drawArrow(move, strength, texts.join(' ').trim());
+        const texts = [q === null ? '' : scoreText(toAttackerView(q)), share === null ? '' : `${Math.round(100 * share)}%`];
+        drawArrow(move, 1 - gap / maxGap, texts.join(' ').trim());  // from 1 for the best move to 0 at the limit
     }
 }
 
@@ -1330,7 +1374,9 @@ function setSideLabel(i, type) {
     label.querySelector('.side-type').textContent = type;
 }
 
+/** Show who plays and whose turn it is, which changes when a move has arrived. */
 function updateTurnLabels() {
+    if (app.animating) return;
     SIDES.forEach((side, i) => {
         const hasTurn = !app.game.gameOver && app.game.currentPlayer === i;
         setSideLabel(i, app.players[side].type === 'human' ? 'Human' : hasTurn && app.browsing ? 'Machine (waits)' : 'Machine');
@@ -1511,16 +1557,16 @@ function updatePlayerChoice(prefix, rules, elo = Number($(`${prefix}-elo`).value
     $(`${prefix}-ai`).classList.toggle('hidden', type === 'human');
     $(`${prefix}-strength`).classList.toggle('hidden', type === 'human');
     if (type === 'human') return;
-    // An AI may not reach the ends of the slider. MCTS plays weaker moves with a high temperature, but the
-    // eval bar and the suggestions have no use for that: they start with 1 simulation
+    // An AI may not reach the ends of the slider. The eval bar and the suggestions do not choose moves at
+    // random, so MCTS starts there with the first Elo that it searches for
     let { lowest, highest } = RATINGS[size][type];
-    if (type === 'mcts' && !machine) lowest = Math.ceil(mctsRatings.weak[0] / step) * step;
+    if (type === 'mcts' && !machine) lowest = Math.ceil(mctsRatings.weakestSearch / step) * step;
     elo = Math.min(highest, Math.max(lowest, Number(slider.value)));
     slider.value = elo;
     const count = searchCount(type, size, elo, prefix.endsWith('-suggestions'));
     let text = countText(count, 'position');
     const weak = type === 'mcts' ? weakTemperature(size, elo) : null;
-    if (weak !== null) text += `, T ${weak.toFixed(1)}`;
+    if (weak !== null) text += `, T ${weak.toFixed(2)}`;
     // For the colours of its track (styles.css)
     for (const [name, value] of [['--lowest', lowest], ['--highest', highest], ['--at', elo]]) {
         slider.style.setProperty(name, (value - min) / (max - min));
@@ -1556,8 +1602,8 @@ function readAnalysis(prefix, settings, rules) {
 
 /** Show the temperatures and the search settings of MCTS in the engine settings. */
 function updateSearchControls() {
-    // A low Elo fixes the temperature of an MCTS player. If that goes for all of them, the slider shows
-    // this temperature and cannot be moved
+    // Below `weakestSearch`, the Elo of an MCTS player fixes its temperature. If that goes for all of them,
+    // the slider shows this temperature and cannot be moved
     const mctsSides = SIDES.filter(side => app.players[side].type === 'mcts');
     const fixedSides = mctsSides.filter(side => weakTemperature(app.size, app.players[side].elo) !== null);
     const fixed = fixedSides.map(side => weakTemperature(app.size, app.players[side].elo));
@@ -1573,15 +1619,14 @@ function updateSearchControls() {
         // For the colours of its track and the line at 1 (styles.css)
         slider.parentElement.style.setProperty('--at', nearest / last);
         slider.parentElement.style.setProperty('--divider', TEMPERATURES.indexOf(1) / last);
-        const text = slider.disabled ? [...new Set(fixed.map(t => t.toFixed(1)))].join(' and ') : temperature.toFixed(2);
+        const text = slider.disabled ? [...new Set(fixed.map(t => t.toFixed(2)))].join(' and ') : temperature.toFixed(2);
         slider.setAttribute('aria-valuetext', text);
         $(`${type}-temperature-value`).textContent = text;
     }
-    const { step, falling, mcts: { weak } } = RATINGS[app.size];
+    const { step, mcts: { weakestSearch } } = RATINGS[app.size];
     $('temperature-fixed').classList.toggle('hidden', fixed.length === 0);
-    $('temperature-fixed').textContent = `The low Elo of the ${fixedSides.map(side => `${side}s`).join(' and ')} fixes the temperature: ` +
-        `below ${Math.ceil(weak[0] / step) * step}, MCTS searches only 1 position, and a higher temperature makes it weaker. ` +
-        `It falls to one half over the first ${falling} moves of the game. ` +
+    $('temperature-fixed').textContent = `The Elo of the ${fixedSides.map(side => `${side}s`).join(' and ')} fixes the temperature: ` +
+        `below ${Math.ceil(weakestSearch / step) * step}, MCTS searches only 1 position, and a higher temperature makes it weaker. ` +
         (allFixed ? 'With a higher Elo you can set it here.' : 'The slider is for the other side.');
     const p = app.searchParams;
     $('cpuct-slider').value = p.cPuct;
@@ -1775,7 +1820,7 @@ function applyPrefs(prefs) {
     }
     app.invertColors = Boolean(prefs.invertColors);
     for (const type of Object.keys(app.temperature)) {
-        if (prefs.temperature && Number.isFinite(prefs.temperature[type])) app.temperature[type] = prefs.temperature[type];
+        if (prefs.temperature && Number.isFinite(prefs.temperature[type])) app.temperature[type] = Math.min(prefs.temperature[type], TEMPERATURES.at(-1));
     }
     updateSearchControls();
     if (prefs.modelBySize && typeof prefs.modelBySize === 'object') app.modelBySize = { ...prefs.modelBySize };

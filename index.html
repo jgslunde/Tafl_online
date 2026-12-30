@@ -86,9 +86,14 @@
                 <p>
                     The Elo of a machine is on the scale of the players of aagenielsen.dk, where about 1500 is
                     average. It can be wrong by 100 to 200 points. Above about 2200 there are no people to
-                    compare with, so it only says how often a machine beats weaker ones. At its weakest levels, MCTS
-                    searches only 1 position and has a high temperature (T), which makes its moves more random.
-                    The Elos hold for the networks that a game starts with.
+                    compare with, so it only says how often a machine beats weaker ones. The Elos hold for the
+                    networks that a game starts with.
+                </p>
+                <p>
+                    Up to an Elo of 1500 on 7x7, 1800 on 9x9 and 2100 on 11x11, MCTS does not look ahead. It
+                    searches only 1 position, the one on the board, and its network says how promising each
+                    move looks. The machine draws its move from these chances. A higher temperature (T) makes the
+                    draw more random, and the machine weaker.
                 </p>
                 <p>
                     The evaluation is shown from the attackers' side: positive when they are ahead, negative when the
@@ -98,8 +103,9 @@
                     Move suggestions are arrows for the best moves, with the evaluation after each move on the
                     same scale, also from the attackers' side. The thinner and lighter an arrow, the worse the
                     move compared with the best one. With MCTS there is also a percentage: the part of its search
-                    that went into the move. Moves with less than a twentieth of the best move's part have no
-                    arrow, nor do moves that Minimax finds clearly worse than the best one.
+                    that went into the move. A move has an arrow if its evaluation is at most 0.10 worse than
+                    that of the best one, or 0.20 with MCTS. MCTS must also have tried it often enough to trust
+                    this number: at least 10 times, and 2 % as often as the best one.
                     The cogwheels of both have a choice between Minimax and MCTS, and their strength.
                 </p>
                 <p>
@@ -183,8 +189,9 @@
                         <div class="popup" role="group" aria-label="Settings of the move suggestions">
                             <p>
                                 Shows the best moves as arrows: up to 3 on the 7×7 board, 4 on 9×9 and 5 on
-                                11×11. The thinner and lighter an arrow, the worse the move. The number is the
-                                evaluation after the move, as on the eval bar. With MCTS, the percentage is the
+                                11×11, if they are at most 0.10 worse than the best one (0.20 with MCTS). The
+                                thinner and lighter an arrow, the worse the move. The number is the evaluation after the move, as on
+                                the eval bar. With MCTS, the percentage is the
                                 part of its search that went into the move. Select a piece to see only its
                                 arrows.
                             </p>
@@ -228,7 +235,7 @@
                 <!-- The steps are the TEMPERATURES in script.js, with larger ones above 1 -->
                 <div class="temperature">
                     <input type="range" id="minimax-temperature-slider" class="track" min="0" max="28" step="1" value="12">
-                    <div class="range-ends"><span>0</span><span>1</span><span>10</span></div>
+                    <div class="range-ends"><span>0</span><span>1</span><span>3</span></div>
                 </div>
                 <div class="hint">Randomness of the moves. 0 always plays the best move it finds, so games can repeat. Up to 1 it chooses among moves that are about as good, and plays only a little weaker. Above 1 it plays below its Elo.</div>
 
@@ -242,7 +249,7 @@
                 <!-- The steps are the TEMPERATURES in script.js, with larger ones above 1 -->
                 <div class="temperature">
                     <input type="range" id="mcts-temperature-slider" class="track" min="0" max="28" step="1" value="12">
-                    <div class="range-ends"><span>0</span><span>1</span><span>10</span></div>
+                    <div class="range-ends"><span>0</span><span>1</span><span>3</span></div>
                 </div>
                 <div id="temperature-fixed" class="hint warning hidden"></div>
                 <div class="hint">Randomness of the moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play. Above 1 it plays below its Elo.</div>
