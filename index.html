@@ -61,6 +61,12 @@
             <div class="panel-content">
                 <button class="close-btn" data-close="helpText" aria-label="Close">✕</button>
                 <p>Drag a piece to move it, or click it and then the square it should go to.</p>
+                <p>
+                    Click a move in the list of moves to see the position after it, or go through the game move by
+                    move with the arrows ◂ and ▸. A machine waits while you look at an earlier position. If you
+                    play another move there, it replaces the rest of the list. "Undo" goes back to your last turn,
+                    and erases the moves after it from the list.
+                </p>
                 <div class="panel-title">Rules of this game</div>
                 <ul id="rules-text"></ul>
                 <div class="panel-title">AIs</div>
@@ -89,9 +95,11 @@
                     defenders are. It is on a chess engine's scale: about +1 is a clear edge, +5 almost a win. It is
                     made from the AI's value, which goes from −1 (the defenders win) to +1 (the attackers win),
                     with the conversion Leela Chess Zero uses.
-                    Move suggestions show how promising each move is, compared with the others, and its evaluation
-                    on the same scale, also from the attackers' side. Arrows show the best move, and up to two
-                    others that are at least a tenth as promising: the lighter, the less promising.
+                    Move suggestions are arrows for the best moves, with the evaluation after each move on the
+                    same scale, also from the attackers' side. The thinner and lighter an arrow, the worse the
+                    move compared with the best one. With MCTS there is also a percentage: the part of its search
+                    that went into the move. Moves with less than a twentieth of the best move's part have no
+                    arrow, nor do moves that Minimax finds clearly worse than the best one.
                     The cogwheels of both have a choice between Minimax and MCTS, and their strength.
                 </p>
                 <p>
@@ -174,11 +182,11 @@
                         </label>
                         <div class="popup" role="group" aria-label="Settings of the move suggestions">
                             <p>
-                                Shows the best moves on the board as arrows, up to three of them, and which
-                                pieces have good moves. The percentage says how promising they are, and the
-                                number is the evaluation after the best one, as on the eval bar. Select a piece
-                                to see the same for each of its moves. MCTS judges all moves, Minimax only
-                                looks for the best three.
+                                Shows the best moves as arrows: up to 3 on the 7×7 board, 4 on 9×9 and 5 on
+                                11×11. The thinner and lighter an arrow, the worse the move. The number is the
+                                evaluation after the move, as on the eval bar. With MCTS, the percentage is the
+                                part of its search that went into the move. Select a piece to see only its
+                                arrows.
                             </p>
                             <div class="machine"></div>
                             <label class="switch" for="ng-suggestions-continuous">
@@ -263,6 +271,13 @@
         <div id="play-options">
             <div id="game-eval" class="analysis"></div>
             <div id="game-suggestions" class="analysis"></div>
+        </div>
+
+        <!-- The moves of the game (updateMoves in script.js); a click on one shows the position after it -->
+        <div id="moves" role="group" aria-label="Moves">
+            <div id="move-list"></div>
+            <button id="back-btn" class="info-btn" aria-label="Back">◂</button>
+            <button id="forward-btn" class="info-btn" aria-label="Forward">▸</button>
         </div>
 
         <div id="help-container">

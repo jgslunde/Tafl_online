@@ -473,7 +473,7 @@ async function main() {
             return { bar, part, defenders: box('#defender-side'), attackers: box('#attacker-side'), icon: box('#game-defender .player-buttons'), value: Number(text('outlook-value').replace(/^.*\\)/, '')), number: text('eval-value'), leader: text('eval-leader'), detail: text('eval-detail'), places: ['#eval-value', '#eval-detail', '#eval-leader', '#player-names'].map(box) }; })()`);
         await sleep(400);  // the bar moves to its place
         const e = await evalBar();
-        check(e.bar.height > 10 * e.bar.width && e.bar.top > e.defenders.bottom && e.bar.bottom < e.attackers.top && e.bar.top - e.defenders.bottom < 40 && e.attackers.top - e.bar.bottom < 40 &&
+        check(e.bar.height > 10 * e.bar.width && e.bar.top > e.defenders.bottom && e.bar.bottom < e.attackers.top && Math.abs((e.bar.top - e.defenders.bottom) - (e.attackers.top - e.bar.bottom)) < 2 && e.bar.top - e.defenders.bottom < 75 &&
             Math.abs(e.bar.left + e.bar.width / 2 - e.icon.left - e.icon.width / 2) < 2, 'the eval bar is vertical, from the defenders to the attackers, below their icons');
         check(Math.abs(e.part.height / (e.bar.height - 2) - (1 - e.value) / 2) < 0.01 && Math.abs(e.part.top - e.bar.top) < 2, `the part of the defenders is as long as their chances (${(100 * e.part.height / e.bar.height).toFixed(0)} % at ${e.value})`);
         check(!(await evaluate('document.getElementById("player-names").textContent')).includes('Eval') && e.leader === (e.number.startsWith('+') ? 'attackers leading' : 'defenders leading'), `next to it are only the number and who leads: ${e.number}, ${e.leader}`);
@@ -529,7 +529,9 @@ async function main() {
         const otherAi = (side) => `#game-${side}-ai label:has(input:not(:checked))`;
         const away = async () => { await mouse('mouseMoved', 5, 5, 0); await sleep(500); };
         const top = (selector) => evaluate(`document.querySelector('${selector}').getBoundingClientRect().top`);
-        const attackersTop = await top('#game-attacker');
+        const attackersTop = await top('#game-attacker .player-buttons');
+        const barPlace = () => evaluate('(() => { const r = document.getElementById("eval-bar-container").getBoundingClientRect(); return [r.top, r.bottom].join(); })()');
+        const barOfHumans = await barPlace();
         check(await shown('attacker') === 'Attacker: Human' && await shown('defender') === 'Defender: Human', 'next to the board are the names of the sides and who plays them');
         // Hover: out while the mouse is on it, back in when it leaves
         await mouse('mouseMoved', ...await middle(head('defender')), 0);
@@ -559,7 +561,8 @@ async function main() {
         await out(otherHead('attacker'));
         await clickOn(otherHead('attacker'));
         await waitFor('document.getElementById("attacker-label").innerText.includes("Thinking")', 'the message that a machine is thinking', 5000);
-        check(Math.abs(await top('#game-attacker') - attackersTop) < 1, 'the attackers keep their place');
+        check(Math.abs(await top('#game-attacker .player-buttons') - attackersTop) < 1, 'the attackers keep their place');
+        check(await barPlace() === barOfHumans, 'and so does the eval bar, with two machines as with two humans');
         // The strength: a box with the number, and the slider slides out
         const slider = '#game-attacker-strength .slider';
         await away();
@@ -567,9 +570,15 @@ async function main() {
         await mouse('mouseMoved', ...await middle('#game-attacker-strength label'), 0);
         await out(slider);
         check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), board = box('#board-table');
-                return Math.abs(box('#game-attacker .player-buttons').bottom - board.bottom) < 2 &&
-                    box('${slider}').left > board.right && box('${slider}').bottom < innerHeight && document.documentElement.scrollHeight <= innerHeight; })()`),
-            'on hover the slider slides out: the head of the attackers ends with the board, their boxes and the slider below it are on the screen');
+                const head = box('#game-attacker .player-buttons'), strength = box('#game-attacker-strength label');
+                return Math.abs(board.bottom - head.bottom - 32) < 2 && strength.bottom < head.top && Math.abs(box('${slider}').bottom - strength.top) < 2 &&
+                    box('${slider}').left > board.right && document.documentElement.scrollHeight <= innerHeight; })()`),
+            'on hover the slider slides out: the head of the attackers is half a square above the lower edge of the board, their boxes are above it, and the slider above those');
+        // The attackers mirror the defenders, and leave the corner below them to the list of moves
+        check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), board = box('#board-table'), middle = (r) => (r.top + r.bottom) / 2 - (board.top + board.bottom) / 2;
+                return ['.player-buttons', '-ai label:has(input:checked)', '-strength label'].every(part => { const at = (side) => middle(box('#game-' + side + (part[0] === '-' ? '' : ' ') + part)); return Math.abs(at('attacker') + at('defender')) < 3; }) &&
+                    box('#moves').top > box('#attacker-side').bottom && box('#moves').left > box('#help-container').right && Math.abs(box('#moves').top - board.bottom) < 2 && Math.abs(box('#moves').bottom - box('#settings-btn').bottom) < 2 && box('#moves').right <= innerWidth; })()`),
+            'the attackers mirror the defenders, and the list of moves is in the corner below them, from the edge of the board to that of the buttons');
         await screenshot('players.png');
         const [sx, sy] = await middle('#game-attacker-elo');
         await mouse('mouseMoved', sx, sy, 0);
@@ -642,17 +651,69 @@ async function main() {
         check(await evaluate('app.game.moveCount') === 2, 'undo takes back a move');
         await screenshot('brandubh_2.png');
 
+        // --- The list of moves: a click shows the position after a move, and only another move or Undo changes the list ---
+        const moveList = () => evaluate('[...document.querySelectorAll("#move-list button")].map(b => b.textContent + (b.classList.contains("current") ? "*" : "")).join(" ")');
+        const clickMove = (n) => clickOn(`#move-list button:nth-of-type(${n})`);
+        const play = async (from, to) => { await evaluate(`playMove(encodeMove(${from}, ${to}), { slide: false })`); await idle(); };
+        const boardNow = () => evaluate('app.game.board.join("")');
+        await click('#restart-btn');
+        check(await moveList() === '' && await evaluate('["undo-btn", "back-btn", "forward-btn"].every(id => document.getElementById(id).disabled)'), 'a new game has an empty list of moves');
+        const boards = [await boardNow()];
+        for (const [from, to] of [[3, 2], [17, 15], [10, 9], [31, 33]]) { await play(from, to); boards.push(await boardNow()); }
+        check(await moveList() === 'd7-c7 d5-b5 d6-c6 d3-f3*' && await evaluate('document.getElementById("move-list").innerText.replace(/\\s+/g, " ").trim()') === '1. d7-c7 d5-b5 2. d6-c6 d3-f3', `every move gets into the list, two on a line (${await moveList()})`);
+        await screenshot('moves.png');
+        await clickMove(2);
+        check(await boardNow() === boards[2] && await moveList() === 'd7-c7 d5-b5* d6-c6 d3-f3' && await evaluate('app.game.moveCount === 2 && app.game.currentPlayer === 0'), 'a click on a move shows the position after it');
+        await waitFor(`${visits} >= 100`, 'the evaluation of the earlier position');
+        await clickOn('#back-btn');
+        await clickOn('#back-btn');
+        check(await boardNow() === boards[0] && await moveList() === 'd7-c7 d5-b5 d6-c6 d3-f3' && await evaluate('document.getElementById("back-btn").disabled && document.getElementById("undo-btn").disabled'), 'the arrow back goes to the start of the game, and the list stays');
+        for (let i = 0; i < 3; i++) await clickOn('#forward-btn');
+        check(await boardNow() === boards[3] && await moveList() === 'd7-c7 d5-b5 d6-c6* d3-f3', 'the arrow forward goes on again');
+        await clickMove(1);
+        await play(17, 15);
+        check(await moveList() === 'd7-c7 d5-b5* d6-c6 d3-f3', 'playing the move of the list again keeps the rest of it');
+        await play(38, 37);
+        check(await moveList() === 'd7-c7 d5-b5 d2-c2*' && await evaluate('document.getElementById("forward-btn").disabled'), 'another move replaces the rest');
+        await clickMove(2);
+        await click('#undo-btn');
+        check(await moveList() === 'd7-c7*' && await boardNow() === boards[1], 'Undo at an earlier position erases its move and those after it');
+        // Against a machine: the arrows also go through its turns, where it waits; Undo goes back to the last turn of the human
+        await setRange('game-defender-elo', 1400);
+        await choosePlayer('defender', 'mcts', 'game');
+        await waitFor('app.game.moveCount === 2 && !app.animating', 'the first answer');
+        await play(10, 9);
+        await waitFor('app.game.moveCount === 4 && !app.animating', 'the second answer');
+        const played = (await moveList()).replace('*', '');
+        const visited = [];
+        for (const arrow of ['back', 'back', 'back', 'forward', 'forward', 'back', 'back']) { await clickOn(`#${arrow}-btn`); visited.push(await evaluate('app.game.moveCount')); }
+        check(visited.join() === '3,2,1,2,3,2,1', `the arrows go one move at a time, also through the turns of a machine (${visited})`);
+        await sleep(700);
+        check(await evaluate('app.game.moveCount') === 1 && (await moveList()).replace('*', '') === played && await evaluate('document.getElementById("defender-label").innerText.includes("Machine (waits)")'), 'at an earlier position the machine waits');
+        await clickOn('#forward-btn');
+        await play(38, 37);
+        await waitFor('app.game.moveCount === 4 && !app.animating', 'the answer to the other move');
+        check((await moveList()).split(' ')[2] === 'd2-c2' && (await moveList()).split(' ').length === 4, 'after another move from there, the machine answers again');
+        await clickMove(4);
+        await sleep(300);
+        check(await evaluate('app.game.moveCount === 4 && !app.browsing'), 'a click on the last move goes back to the present');
+        await click('#undo-btn');
+        check(await evaluate('app.game.moveCount') === 2 && (await moveList()).split(' ').length === 2, 'against a machine, Undo erases its move and the one of the human before it');
+        await choosePlayer('defender', 'human', 'game');
+        await setRange('game-defender-elo', 1500);
+
         // --- Minimax on each board size, as both players and on the eval bar ---
         const minimaxWorkers = () => evaluate('Object.keys(minimax).sort().join()');
-        // The arrows: one for the best move, and for up to two more that count at least a tenth as much. Each
-        // goes from the edge of the piece to the middle of its target square
+        // The arrows: for the best moves, up to 3, 4 or 5 of them, that count at least 0.05 of the best one. Each goes
+        // from the edge of the piece to the middle of its target square, and has its text there
         const arrowsAreRight = async (what) => {
             await waitFor('app.suggested && document.querySelectorAll("#arrows path").length > 0', what);
             const problem = await evaluate(`(() => {
                 const best = [...app.suggested].sort((a, b) => b.weight - a.weight);
-                const expected = best.slice(0, 3).filter(s => s.weight >= 0.1 * best[0].weight).reverse();
-                const arrows = [...document.querySelectorAll('#arrows path')];
-                if (arrows.length !== expected.length) return arrows.length + ' arrows, not ' + expected.length;
+                const steps = (s) => { const from = moveFrom(s.move), to = moveTo(s.move), N = app.size; return Math.abs(from % N - to % N) + Math.abs(Math.floor(from / N) - Math.floor(to / N)); };
+                const expected = best.slice(0, { 7: 3, 9: 4, 11: 5 }[app.size]).filter(s => s.weight >= 0.05 * best[0].weight).sort((a, b) => steps(b) - steps(a));
+                const arrows = [...document.querySelectorAll('#arrows path')], isMcts = chosenPlayer('game-suggestions') === 'mcts';
+                if (arrows.length !== expected.length || document.querySelectorAll('.arrow-label').length !== expected.length) return arrows.length + ' arrows, not ' + expected.length;
                 for (let i = 0; i < arrows.length; i++) {
                     if (!app.game.isLegalMove(expected[i].move)) return 'not a legal move';
                     const a = arrows[i].getBoundingClientRect(), from = cellRect(moveFrom(expected[i].move)), to = cellRect(moveTo(expected[i].move));
@@ -663,6 +724,13 @@ async function main() {
                     const [start, end] = across ? [x0, x1] : [y0, y1];
                     if (Math.abs((tail - start) * side - 0.4 * cell) > 2 || Math.abs((tip - end) * side - 0.1 * cell) > 2) return 'arrow ' + i + ' does not go from its piece to its target';
                     if (Math.abs((across ? middle(a)[1] - y0 : middle(a)[0] - x0)) > 2) return 'arrow ' + i + ' is not on its line';
+                    // The text: the evaluation with two decimals, and for MCTS the share of the search
+                    const total = app.suggested.reduce((sum, s) => sum + s.weight, 0), percent = Math.round(100 * expected[i].weight / total) + '%';
+                    const label = [...app.cells[moveTo(expected[i].move)].td.querySelectorAll('.arrow-label')].find(l => l.textContent.startsWith(scoreText(toAttackerView(expected[i].q))));
+                    if (!label || !(isMcts ? /^[+-]\\d\\.\\d\\d \\d+%$/ : /^[+-]\\d\\.\\d\\d$/).test(label.textContent) || (isMcts && !label.textContent.endsWith(' ' + percent))) return 'arrow ' + i + ' has a wrong text: ' + (label && label.textContent);
+                    const l = label.getBoundingClientRect();
+                    if (Math.min(Math.abs(l.top - y1), Math.abs(l.bottom - y1)) < 0.2 * cell) return 'the text of arrow ' + i + ' covers its head';
+                    if (Math.abs(middle(l)[0] - x1) > 2 && innerWidth > 768) return 'the text of arrow ' + i + ' is not at its tip';
                 }
                 return '';
             })()`);
@@ -720,12 +788,25 @@ async function main() {
             console.log(`     with Minimax: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
             await arrowsAreRight(`Minimax suggests moves of ${rules}`);
             check(await minimaxWorkers() === 'attacker,defender,eval,suggestions', 'both have a worker of their own');
-            check(await evaluate('app.suggested.length === 3 && new Set(app.suggested.map(s => s.move)).size === 3 && app.suggested.every(s => app.game.isLegalMove(s.move) && s.weight > 0 && s.weight <= 1) && app.suggested[0].weight === 1'),
-                'Minimax suggests three different moves, the best one first');
+            check(await evaluate(`new Set(app.suggested.map(s => s.move)).size === ${{ 7: 3, 9: 4, 11: 5 }[size]} && app.suggested.length === ${{ 7: 3, 9: 4, 11: 5 }[size]} && app.suggested.every(s => app.game.isLegalMove(s.move) && s.weight >= 0 && s.weight <= 1) && app.suggested[0].weight === 1`),
+                `Minimax suggests ${{ 7: 3, 9: 4, 11: 5 }[size]} different moves, the best one first`);
             await screenshot(`minimax_${size}.png`);
-            // The arrows get lighter from the best move to the others
-            check(await evaluate(`(() => { const greys = [...document.querySelectorAll('#arrows path')].map(a => getComputedStyle(a).fill.match(/[\\d.]+/g).map(Number)); return greys.every(([r, g, b], i) => r === g && g === b && (i === 0 || r <= greys[i - 1][0])) && greys[greys.length - 1][0] === 35; })()`),
-                'the arrow of the best move is dark grey, the others are lighter');
+            // The worse the move, the lighter and thinner its arrow; one that is just good enough is hardly there
+            const looks = await evaluate(`(() => {
+                const usual = app.suggested, moves = app.game.legalMoves(), column = (sq) => sq % app.size;
+                const across = moves.filter((m, i) => column(moveFrom(m)) !== column(moveTo(m)) && moves.findIndex(o => moveTo(o) === moveTo(m)) === i).slice(0, 5);
+                app.suggested = [1, 0.5, 0.2, 0.0501, 0.0499].map((weight, i) => ({ move: across[i], weight, q: 0 }));
+                MAX_ARROWS[app.size] += 5;
+                renderSuggestions();
+                const looks = [...document.querySelectorAll('#arrows path')].map(a => ({ grey: getComputedStyle(a).fill.match(/[\\d.]+/g).map(Number), head: a.getBoundingClientRect().height, shaft: 2 * Math.abs(parseFloat(a.getAttribute('d').slice(4))) }));
+                MAX_ARROWS[app.size] -= 5;
+                app.suggested = usual;
+                renderSuggestions();
+                return looks.sort((a, b) => a.grey[0] - b.grey[0]);
+            })()`);
+            check(looks.length === 4 && looks.every(({ grey: [r, g, b], head, shaft }, i) => r === g && g === b && (i === 0 || (r > looks[i - 1].grey[0] && head < looks[i - 1].head && shaft < looks[i - 1].shaft))) &&
+                looks[0].grey[0] === 35 && looks[3].grey[0] > 145 && looks[3].shaft < looks[0].shaft / 5 && looks[3].head < looks[0].head / 2,
+                `the worse the move, the lighter and thinner its arrow (grey ${looks.map(l => l.grey[0].toFixed(0)).join(', ')}), and none below 0.05`);
             // A continuous analysis goes on after it has reached its Elo
             if (size === 9) {
                 const reached = searchCountOf('eval');
@@ -765,7 +846,7 @@ async function main() {
                 await choosePlayer(side, 'human', 'game');
                 await click('#undo-btn');
                 await waitFor(`app.game.moveCount === ${movesBefore} && app.suggested && !Object.values(minimax).some(search => search.busy)`, 'the position before');
-                check(await evaluate('[...new Set(asked)].sort().join()') === `${side}:0.25:,eval::1,suggestions::3`, 'the player uses it, the eval bar and the suggestions search without');
+                check(await evaluate('[...new Set(asked)].sort().join()') === `${side}:0.25:,eval::1,suggestions::4`, 'the player uses it, the eval bar and the suggestions search without');
                 await evaluate('runMinimax = usualRun; null');
                 await setTemperature('minimax', 0.6);
             }
@@ -776,7 +857,7 @@ async function main() {
                 for (const id of ['copenhagen_baseline_400', 'copenhagen_line_gpool_3800']) {
                     await evaluate(`asked.length = 0; document.getElementById('model-select').value = '${id}'; document.getElementById('model-select').dispatchEvent(new Event('change')); null`);
                     await waitFor(`app.model.id === '${id}' && app.modelState === 'ready' && app.outlook && app.suggested && !Object.values(minimax).some(search => search.busy)`, 'the other network', 60000);
-                    check(await evaluate('[...asked].sort().join()') === 'eval:490000,eval:61250,suggestions:1300000,suggestions:162500', `while ${id} loads, Minimax goes on`);
+                    check(await evaluate('[...asked].sort().join()') === 'eval:490000,eval:61250,suggestions:2100000,suggestions:262500', `while ${id} loads, Minimax goes on`);
                 }
                 await evaluate('runMinimax = usualRun; null');
             }
@@ -856,7 +937,7 @@ async function main() {
             if (await switches() === 'true,false') await click('#ng-suggestions-on');
             await click('#ng-start');
             await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ positions analyzed$/.test(document.getElementById("eval-detail").textContent) &&
-                document.querySelectorAll(".policy-overlay").length > 0`, `the eval bar and the suggestions under ${rules}`, 60000);
+                document.querySelectorAll(".arrow-label").length > 0`, `the eval bar and the suggestions under ${rules}`, 60000);
             check(await evaluate('app.analysis.eval.on && app.analysis.suggestions.on'), `with both switches on, MCTS evaluates ${rules} and suggests moves`);
         }
         await click('#menu-btn');
@@ -865,7 +946,7 @@ async function main() {
         await click('#ng-suggestions-on');
         await click('#ng-start');
         await sleep(300);
-        check(await hidden('AI-eval') && await count('.policy-overlay, #arrows path') === 0 && await evaluate('app.analysisJobs.length') === 0,
+        check(await hidden('AI-eval') && await count('.arrow-label, #arrows path') === 0 && await evaluate('app.analysisJobs.length') === 0,
             'with both switches off there is no eval bar, no suggestion and no search');
         await click('#menu-btn');
         await click('#ng-eval-on');
@@ -937,12 +1018,12 @@ async function main() {
         const gameSwitches = () => evaluate('document.getElementById("game-eval-on").checked + "," + document.getElementById("game-suggestions-on").checked');
         check(await gameSwitches() === 'true,false', 'the switches below the board show what is on');
         await clickOn('#game-suggestions-on');
-        await waitFor('document.querySelectorAll(".policy-overlay").length > 0', 'the move suggestions');
+        await waitFor('document.querySelectorAll(".arrow-label").length > 0', 'the move suggestions');
         check(await evaluate('app.analysis.suggestions.on'), 'a click turns the move suggestions on');
         await screenshot('copenhagen.png');
         await clickOn('#game-eval-on');
         check(await hidden('AI-eval') && await gameSwitches() === 'false,true', 'the eval bar can be turned off alone');
-        await waitFor('document.querySelectorAll(".policy-overlay").length > 0', 'the move suggestions without the eval bar');
+        await waitFor('document.querySelectorAll(".arrow-label").length > 0', 'the move suggestions without the eval bar');
         await clickOn('#game-eval .cog');
         check(await popupShown('game-eval') && await evaluate('document.querySelector("#game-eval .popup p").textContent === document.querySelector("#ng-eval .popup p").textContent') &&
             await evaluate('(() => { const r = document.querySelector("#game-eval .popup").getBoundingClientRect(); return r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })()'),
@@ -952,7 +1033,7 @@ async function main() {
         check(!(await popupShown('game-eval')), 'a second click on it closes the settings');
         await clickOn('#game-eval-on');
         await clickOn('#game-suggestions-on');
-        check(!(await hidden('AI-eval')) && await count('.policy-overlay, #arrows path') === 0, 'both can be turned back');
+        check(!(await hidden('AI-eval')) && await count('.arrow-label, #arrows path') === 0, 'both can be turned back');
         await click('#undo-btn');
         await idle();
         check(await evaluate('app.game.moveCount') === 0, 'undo returns to the human attacker\'s turn');
@@ -1127,6 +1208,8 @@ async function main() {
             await tap(otherHead('attacker'));
             await waitFor('app.players.attacker.type === "mcts"', 'the tap on the machine head', 3000);
             check(await fits() && await inScreen('#attacker-side') && await inScreen('#buttons-container'), 'a tap on that lets a machine play, and everything still fits');
+            check(await evaluate('(() => { const box = (id) => document.getElementById(id).getBoundingClientRect(), list = box("move-list"), back = box("back-btn"), forward = box("forward-btn"); return list.height <= 30 && back.right <= list.left && list.right <= forward.left && list.width > 150 && list.top >= box("player-names").bottom && list.bottom <= box("undo-btn").top; })()'),
+                'the moves are on one line above the buttons, between the arrows');
             await tap('#game-attacker-strength label');
             await out('#game-attacker-strength .slider');
             check(await inScreen('#game-attacker-strength .slider') && await inScreen('#game-attacker-strength .slider .count') && await fits(), 'a tap on the Elo brings the slider out, with the number of positions');
@@ -1192,16 +1275,21 @@ async function main() {
             check(await fits(), `everything fits on a ${width}x${height} screen without scrolling`);
         }
         await screenshot('phone_small.png');
-        // The labels of the suggestions stay on the screen, also in the outer columns
+        // The texts of the arrows stay on the screen, also in the outer columns, and the arrows are where the moves are
         if (!(await evaluate('app.analysis.suggestions.on'))) await click('#game-suggestions-on');
-        const labels = await evaluate(`(() => {
-            app.selected = -1;
-            app.suggested = app.game.legalMoves().map(move => ({ move, weight: 1, q: -0.5 }));
-            renderSuggestions();
-            return [...document.querySelectorAll('.policy-overlay')].map(o => o.getBoundingClientRect()).map(r => r.left >= 0 && r.right <= innerWidth);
-        })()`);
-        check(labels.length > 5 && labels.every(Boolean),
-            'the labels of the suggestions stay on the screen of a phone');
+        for (const column of [0, 'app.size - 1']) {
+            const labels = await evaluate(`(() => {
+                app.selected = -1;
+                app.suggested = [2, 3, 4, 5, 6].map(row => ({ move: encodeMove(row * app.size + 5, row * app.size + ${column}), weight: 1, q: -0.5 }));  // made-up moves
+                renderSuggestions();
+                return [...document.querySelectorAll('.arrow-label')].map(o => o.getBoundingClientRect()).map(r => r.left >= 0 && r.right <= innerWidth);
+            })()`);
+            check(labels.length === 5 && labels.every(Boolean), 'the texts of the arrows stay on the screen of a phone, also at its edges');
+        }
+        await screenshot('phone_arrows.png');
+        await evaluate('invalidate(); app.suggested = app.game.legalMoves().slice(0, 1).map(move => ({ move, weight: 1, q: -0.5 })); renderSuggestions(); null');
+        await arrowsAreRight('on a phone the arrows fit the board too');
+        await evaluate('onPositionChanged()');
         await click('#game-suggestions-on');
         // The menu: nothing moves, the settings are inside the screen, and it fits, with two machines, the
         // MCTS warning and the longest name of a rule set

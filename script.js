@@ -209,15 +209,17 @@ const RATINGS = {
     },
 };
 const WEAK_TEMPERATURES = [1, 1.5, 2, 3, 5];
-// The arrows of the suggestions: at most this many, for moves that count at least this much of the best one
-const MAX_ARROWS = 3;
-const ARROW_SHARE = 0.1;
-// To find that many moves instead of only the best one, Minimax needs this many times the positions for the
-// same strength (measured for three moves, see IMPLEMENTATION.md in its repository)
-const LIST_COST = 2.7;
+// The arrows of the suggestions: at most this many on each board size, for moves that count at least this
+// much of the best one
+const MAX_ARROWS = { 7: 3, 9: 4, 11: 5 };
+const ARROW_SHARE = 0.05;
+// To find N moves instead of only the best one, Minimax needs N ** LIST_POWER times the positions for the same
+// strength (from the numbers for 2 to 10 moves in IMPLEMENTATION.md in its repository)
+const LIST_POWER = 0.9;
 // Minimax gives the moves scores, where MCTS gives them visits. For the suggestions, a move that is d points
-// worse than the best one counts exp(-d / SHARE_POINTS) times as much. With these numbers there are as
-// many arrows as with MCTS (about 2 on average).
+// worse than the best one counts exp(-d / SHARE_POINTS) times as much. With these numbers there are about as
+// many arrows as with MCTS (2 to 3 on average). In an even position, the last arrow is for a move that is
+// 0.33 worse than the best one on the scale of the eval bar, or 0.16 on 11x11.
 const SHARE_POINTS = { 7: 60, 9: 60, 11: 30 };
 const DEFAULT_TEMPERATURE = 0.6;
 // The steps of the temperature sliders: small ones up to 1, then large ones, where the AIs get much weaker
@@ -234,7 +236,9 @@ const app = {
     size: DEFAULT_SIZE,
     rules: RULESETS[DEFAULT_RULESETS[DEFAULT_SIZE]],
     game: null,
-    history: [],          // [{game, lastMove}] before each move, for undo
+    history: [],          // [{game, lastMove}] before each move: the positions before the one on the board
+    future: [],           // the same for the positions after it, when an earlier one was chosen in the list of moves
+    browsing: false,      // such an earlier position is on the board: the machines wait until somebody plays on
     lastMove: null,
     selected: -1,         // selected square, or -1
     cells: [],            // per square {td, piece}
@@ -285,7 +289,8 @@ try {
 function searchCount(type, size, elo, forSuggestions = false) {
     if (type === 'mcts' && elo < RATINGS[size].mcts.weak[0]) return 1;
     const { gap, middle, power } = RATINGS[size][type];
-    const n = middle * (gap / (RATINGS[size].peak - elo) - 1) ** (1 / power) * (forSuggestions && type === 'minimax' ? LIST_COST : 1);
+    const moves = forSuggestions && type === 'minimax' ? MAX_ARROWS[size] : 1;
+    const n = middle * (gap / (RATINGS[size].peak - elo) - 1) ** (1 / power) * moves ** LIST_POWER;
     return n < 10 ? Math.max(1, Math.round(n)) : Number(n.toPrecision(2));
 }
 
@@ -503,7 +508,7 @@ function selectModel(model) {
 const currentSide = () => SIDES[app.game.currentPlayer];
 const isAITurn = () => !app.game.gameOver && app.players[currentSide()].type !== 'human';
 // Whether the player to move is the NN + MCTS AI, whose own search then feeds the eval bar and suggestions
-const aiSearchesNow = () => isAITurn() && app.players[currentSide()].type === 'mcts' && app.modelState === 'ready';
+const aiSearchesNow = () => isAITurn() && !app.browsing && app.players[currentSide()].type === 'mcts' && app.modelState === 'ready';
 // Whether the player to move is Minimax: chosen, or standing in for NN + MCTS when there is no network
 const minimaxSearchesNow = () => isAITurn() && (app.players[currentSide()].type === 'minimax' ||
     (['none', 'error'].includes(app.modelState) && MINIMAX_RULESETS[app.size] === app.rules.name));
@@ -520,6 +525,8 @@ function setUpBoard(rules) {
     app.game = new TaflGame(app.rules);
     app.game.keepBoards = KEEP_BOARDS;
     app.history = [];
+    app.future = [];
+    app.browsing = false;
     app.lastMove = null;
     app.selected = -1;
     buildBoard();
@@ -562,7 +569,7 @@ function onPositionChanged() {
     render();
     clearSuggestions();
     updateTurnLabels();
-    updateButtons();
+    updateMoves();
     if (app.game.gameOver) {
         showGameOver();
         return;
@@ -572,7 +579,7 @@ function onPositionChanged() {
     // While the menu is open the game waits; closing the menu calls this again
     if (app.paused) return;
     startAnalysis();
-    if (isAITurn()) {
+    if (isAITurn() && !app.browsing) {
         const bothAI = SIDES.every(s => app.players[s].type !== 'human');
         setTimeout(() => runAI(token), bothAI ? 300 : 30);
     }
@@ -650,6 +657,9 @@ async function playMove(move, { slide = true } = {}) {
     if (slide) await slidePiece(from, to, pieceGlyph(app.game.board[from]));
     if (epoch !== app.epoch) return;
     app.history.push({ game: app.game.clone(), lastMove: app.lastMove });
+    // At an earlier position, the move played there before keeps the rest of the list; another one replaces it
+    app.future = app.future.length && app.future[0].lastMove === move ? app.future.slice(1) : [];
+    app.browsing = false;
     const before = app.game.board.slice();
     const captured = app.game.makeMove(move);
     app.lastMove = move;
@@ -663,20 +673,31 @@ async function playMove(move, { slide = true } = {}) {
     onPositionChanged();
 }
 
-function undo() {
-    if (app.history.length === 0) return;
+/** All positions of the game, [{game, lastMove}], from the start to the last move of the list. */
+const gamePositions = () => [...app.history, { game: app.game, lastMove: app.lastMove }, ...app.future];
+
+/** Show the position after this many moves. The moves after it stay in the list, or are erased from it (undo). */
+function goTo(moveCount, { erase = false } = {}) {
+    const positions = gamePositions();
     app.epoch++;
     app.animating = false;
     removeFloatingPieces();
-    // Go back to the last position where a human was to move (unless nobody is human)
-    const anyHuman = SIDES.some(s => app.players[s].type === 'human');
-    do {
-        const entry = app.history.pop();
-        app.game = entry.game;
-        app.lastMove = entry.lastMove;
-    } while (app.history.length && anyHuman && app.players[currentSide()].type !== 'human');
+    app.history = positions.slice(0, moveCount);
+    app.game = positions[moveCount].game;
+    app.lastMove = positions[moveCount].lastMove;
+    app.future = erase ? [] : positions.slice(moveCount + 1);
+    app.browsing = app.future.length > 0;
     flashLastMove();
     onPositionChanged();
+}
+
+/** Go back to the last position where a human was to move (or by one move, if nobody is human), and erase the moves after it. */
+function undo() {
+    if (app.history.length === 0) return;
+    const anyHuman = SIDES.some(s => app.players[s].type === 'human');
+    let moveCount = app.history.length - 1;
+    while (moveCount > 0 && anyHuman && app.players[SIDES[app.history[moveCount].game.currentPlayer]].type !== 'human') moveCount--;
+    goTo(moveCount, { erase: true });
 }
 
 // ----------------------------------------------------------------------------------------------
@@ -994,7 +1015,7 @@ function startAnalysis() {
  * remembers what it has found out, so it goes on from there.
  */
 async function analyseWithMinimax(key, positions) {
-    const bestMoves = key === 'suggestions' ? MAX_ARROWS : 1;
+    const bestMoves = key === 'suggestions' ? MAX_ARROWS[app.size] : 1;
     try {
         // First a short search, so that there is something to see on a slow computer or between fast machines
         showMinimax(key, await runMinimax(key, { nodes: Math.ceil(positions / 8), bestMoves }));
@@ -1124,12 +1145,13 @@ function showOutlook() {
 }
 
 /**
- * A chess-like score in pawns from a value in [-1, 1], by the "centipawn" conversion of Leela Chess
- * Zero: 90 · tan(1.5637541897 · q) centipawns. Its constants make the scores look like a chess
+ * A value in [-1, 1] as a chess-like score in pawns, such as "+0.31", by the "centipawn" conversion of
+ * Leela Chess Zero: 90 · tan(1.5637541897 · q) centipawns. Its constants make the scores look like a chess
  * engine's pawn scale: +1 at q = 0.54, +5 at q = 0.89, and at most ±128 (at q = ±1).
  */
-function chessScore(value) {
-    return 0.9 * Math.tan(1.5637541897 * value);
+function scoreText(value) {
+    const score = 0.9 * Math.tan(1.5637541897 * value);
+    return `${score >= 0 ? '+' : ''}${score.toFixed(Math.abs(score) < 10 ? 2 : 1)}`;
 }
 
 /**
@@ -1148,10 +1170,9 @@ function setEval(value, detail, text = null, leader = null) {
         $('eval-value').textContent = '–';
         $('eval-leader').textContent = detail;
     } else {
-        const score = chessScore(value);
-        const number = score.toFixed(Math.abs(score) < 10 ? 2 : 1);
-        $('eval-value').textContent = text || `${score >= 0 ? '+' : ''}${number}`;
-        $('eval-leader').textContent = leader || (Number(number) === 0 ? 'even' : `${score > 0 ? 'attackers' : 'defenders'} leading`);
+        const score = scoreText(value);
+        $('eval-value').textContent = text || score;
+        $('eval-leader').textContent = leader || (Number(score) === 0 ? 'even' : `${value > 0 ? 'attackers' : 'defenders'} leading`);
         // The part of the bar that belongs to the attackers (styles.css)
         bar.style.setProperty('--attackers', (Math.max(-1, Math.min(1, value)) + 1) / 2);
     }
@@ -1166,69 +1187,72 @@ function centerEval() {
 }
 
 function clearSuggestions() {
-    boardEl.querySelectorAll('.policy-overlay').forEach(el => el.remove());
+    boardEl.querySelectorAll('.arrow-labels').forEach(el => el.remove());
     $('arrows').innerHTML = '';
 }
 
 /**
- * Draw an arrow for a move on the board. `strength`, from 0 to 1, makes it thicker and darker.
- * The unit is the width of a square (viewBox in buildBoard).
+ * Draw an arrow for a move on the board, with a text at its tip. `strength`, from 0 to 1, makes it thicker
+ * and darker. The unit is the width of a square (viewBox in buildBoard).
  */
-function drawArrow(move, strength) {
+function drawArrow(move, strength, text) {
     const N = app.size, from = moveFrom(move), to = moveTo(move);
     const x = from % N, y = Math.floor(from / N), dx = to % N - x, dy = Math.floor(to / N) - y;
     // Drawn to the right and then turned: from the edge of the piece to just past the middle of the target
-    const tip = Math.hypot(dx, dy) + 0.1, thick = 0.05 + 0.04 * strength, head = 0.17 + 0.07 * strength;
+    const tip = Math.hypot(dx, dy) + 0.1, thick = 0.015 + 0.075 * strength, head = 0.08 + 0.16 * strength;
+    const neck = tip - 1.5 * head;
     const arrow = document.createElementNS('http://www.w3.org/2000/svg', 'path');
-    arrow.setAttribute('d', `M0.4 ${-thick} H${tip - 0.36} V${-head} L${tip} 0 L${tip - 0.36} ${head} V${thick} H0.4 Z`);
+    arrow.setAttribute('d', `M0.4 ${-thick} H${neck} V${-head} L${tip} 0 L${neck} ${head} V${thick} H0.4 Z`);
     arrow.setAttribute('transform', `translate(${x + 0.5} ${y + 0.5}) rotate(${Math.atan2(dy, dx) * 180 / Math.PI})`);
-    const grey = 135 - 100 * strength;
+    const grey = 150 - 115 * strength;
     arrow.setAttribute('fill', `rgb(${grey}, ${grey}, ${grey})`);
     $('arrows').appendChild(arrow);
+
+    // The text is in the target square, which is empty: below the tip, but above it for a move up the
+    // board. When several moves end in one square, their texts share these two places
+    const { td } = app.cells[to];
+    const labelsAt = (place) => td.querySelector(`.arrow-labels.${place}`);
+    const places = dy < 0 ? ['top', 'bottom'] : ['bottom', 'top'];
+    const place = places.find(p => !labelsAt(p)) || places[0];
+    if (!labelsAt(place)) {
+        const labels = document.createElement('div');
+        labels.className = `arrow-labels ${place}`;
+        td.appendChild(labels);
+    }
+    const label = document.createElement('div');
+    label.className = 'arrow-label';
+    label.textContent = text;
+    label.style.setProperty('--strength', strength);
+    labelsAt(place).appendChild(label);
 }
 
 /**
- * Move suggestions: with a piece selected, how much each of its moves counts; otherwise how much all moves
- * of each piece count, with the value of the best one. Arrows show the best moves of all, or those of
- * them that the selected piece can make.
+ * Move suggestions: arrows for the best moves, or for those of them that the selected piece can make. At
+ * the tip of each is the evaluation after the move, as on the eval bar, and for MCTS the share of its
+ * search that went into the move.
  */
 function renderSuggestions() {
     clearSuggestions();
     if (!app.analysis.suggestions.on || !app.suggested || app.game.gameOver) return;
-    const entries = app.suggested;
-    const total = entries.reduce((sum, e) => sum + e.weight, 0);
+    const total = app.suggested.reduce((sum, s) => sum + s.weight, 0);
     if (total <= 0) return;
-    const best = [...entries].sort((a, b) => b.weight - a.weight).slice(0, MAX_ARROWS);
-    // The best move is drawn last, over the others
-    for (const { move, weight } of best.reverse()) {
-        const strength = weight / best[best.length - 1].weight;
-        if (strength >= ARROW_SHARE && (app.selected < 0 || moveFrom(move) === app.selected)) drawArrow(move, strength);
-    }
-    const shown = new Map();  // square -> {weight, q}
-    for (const e of entries) {
-        const from = moveFrom(e.move);
-        let sq;
-        if (app.selected >= 0) {
-            if (from !== app.selected) continue;
-            sq = moveTo(e.move);
-        } else {
-            sq = from;
-        }
-        const s = shown.get(sq) || { weight: 0, q: null };
-        s.weight += e.weight;
-        if (e.q !== null && e.weight > 0 && (s.q === null || e.q > s.q)) s.q = e.q;
-        shown.set(sq, s);
-    }
-    for (const [sq, s] of shown) {
-        const share = (s.weight / total) * 100;
-        if (share < 0.5) continue;
-        const overlay = document.createElement('div');
-        overlay.className = 'policy-overlay';
-        // The move's score from the attackers' side, as on the eval bar
-        const score = s.q === null ? null : chessScore(toAttackerView(s.q));
-        const q = score === null ? '' : `${score >= 0 ? '+' : ''}${score.toFixed(Math.abs(score) < 10 ? 1 : 0)} `;
-        overlay.textContent = q ? `${q}(${Math.round(share)}%)` : `${Math.round(share)}%`;
-        app.cells[sq].td.appendChild(overlay);
+    const best = [...app.suggested].sort((a, b) => b.weight - a.weight).slice(0, MAX_ARROWS[app.size]);
+    const isMcts = analysisType(app.analysis.suggestions, app.rules) === 'mcts';
+    // The longest arrow is drawn first, so that it does not hide a shorter one. One square along a rank changes
+    // the number of the square by 1, one along a file by the size of the board
+    const length = ({ move }) => {
+        const steps = Math.abs(moveTo(move) - moveFrom(move));
+        return steps < app.size ? steps : steps / app.size;
+    };
+    for (const { move, weight, q } of [...best].sort((a, b) => length(b) - length(a))) {
+        const share = weight / best[0].weight;
+        if (share < ARROW_SHARE || (app.selected >= 0 && moveFrom(move) !== app.selected)) continue;
+        // From 1 for the best move to 0 for one that is just good enough. On this scale, the arrows of Minimax
+        // get weaker in proportion to the score that the move gives away
+        const strength = 1 - Math.log(share) / Math.log(ARROW_SHARE);
+        // MCTS has no value for a move that it did not visit
+        const texts = [q === null ? '' : scoreText(toAttackerView(q)), isMcts ? `${Math.round(100 * weight / total)}%` : ''];
+        drawArrow(move, strength, texts.join(' ').trim());
     }
 }
 
@@ -1308,8 +1332,9 @@ function setSideLabel(i, type) {
 
 function updateTurnLabels() {
     SIDES.forEach((side, i) => {
-        setSideLabel(i, app.players[side].type === 'human' ? 'Human' : 'Machine');
-        $(`${side}-label`).classList.toggle('active-player', !app.game.gameOver && app.game.currentPlayer === i);
+        const hasTurn = !app.game.gameOver && app.game.currentPlayer === i;
+        setSideLabel(i, app.players[side].type === 'human' ? 'Human' : hasTurn && app.browsing ? 'Machine (waits)' : 'Machine');
+        $(`${side}-label`).classList.toggle('active-player', hasTurn);
     });
 }
 
@@ -1390,8 +1415,32 @@ function updateHelp() {
     }
 }
 
-function updateButtons() {
-    $('undo-btn').disabled = app.history.length === 0;
+/** Show the list of moves, with the one that led to the position on the board marked, and what can be undone. */
+function updateMoves() {
+    $('undo-btn').disabled = $('back-btn').disabled = app.history.length === 0;
+    $('forward-btn').disabled = app.future.length === 0;
+    const list = $('move-list');
+    list.innerHTML = '';
+    gamePositions().slice(1).forEach(({ lastMove }, i) => {
+        // Two moves on each line, one of each side
+        if (i % 2 === 0) {
+            const number = document.createElement('span');
+            number.textContent = `${i / 2 + 1}.`;
+            list.appendChild(number);
+        }
+        const button = document.createElement('button');
+        button.textContent = `${Tafl.squareName(app.size, moveFrom(lastMove))}-${Tafl.squareName(app.size, moveTo(lastMove))}`;
+        button.addEventListener('click', () => goTo(i + 1));
+        list.appendChild(button);
+    });
+    // Keep the marked move in the middle of the list, which scrolls down, or to the right on phones
+    const current = list.querySelectorAll('button')[app.history.length - 1];
+    if (current) {
+        current.classList.add('current');
+        current.setAttribute('aria-current', 'step');
+    }
+    list.scrollTop = current ? current.offsetTop - (list.clientHeight - current.offsetHeight) / 2 : 0;
+    list.scrollLeft = current ? current.offsetLeft - (list.clientWidth - current.offsetWidth) / 2 : 0;
 }
 
 function fillModelSelect(select, size, selected) {
@@ -1761,7 +1810,12 @@ function bindEvents() {
             readPlayer(`game-${side}`, app.players[side]);
             updateSearchControls();
             savePrefs();
-            if (event.target.type === 'radio') onPositionChanged();  // a new strength counts from the next move
+            // A new player plays on from the position on the board, also from an earlier one. A new strength
+            // counts from the next move
+            if (event.target.type === 'radio') {
+                app.browsing = false;
+                onPositionChanged();
+            }
         });
     }
     // Next to the board, boxes show the current player, AI and strength. The other choice or the slider
@@ -1800,6 +1854,8 @@ function bindEvents() {
     }
 
     $('undo-btn').addEventListener('click', undo);
+    $('back-btn').addEventListener('click', () => goTo(app.history.length - 1));
+    $('forward-btn').addEventListener('click', () => goTo(app.history.length + 1));
     $('restart-btn').addEventListener('click', () => newGame(app.rules, app.model));
     $('menu-btn').addEventListener('click', openMenu);
     $('help-btn').addEventListener('click', () => openPanel('helpText'));

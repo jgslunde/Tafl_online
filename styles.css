@@ -108,18 +108,20 @@ body.inverted {
 }
 
 /* Right of the board: the defenders at the top, the eval bar in the middle, the attackers at the
-   bottom. Only the icon and the name of the attackers are inside the height of the board: their boxes
-   are below it. */
+   bottom. The boxes of the attackers are above their icon, so the two sides mirror each other. Both
+   sides always have the room that a machine needs, so the eval bar stays where it is. The column
+   starts and ends half a square of the 11x11 board inside the board, which is 70vh high. */
 #player-names {
     --width: 24vh;
     --icon: 5.4vh;
+    --side: calc(var(--icon) + var(--gap) + var(--row));
     font-size: 3.2vh;
     display: grid;
-    grid-template-rows: auto 1fr var(--icon);
+    grid-template-rows: var(--side) 1fr var(--side);
     align-items: center;
     margin-left: 2vh;
     width: var(--width);
-    height: 70vh;
+    height: calc(70vh - 6.4vh);
 }
 
 /* A side: the icon of its player with the name and who plays next to it, and for a machine a row with
@@ -347,6 +349,47 @@ body.inverted {
     }
 }
 
+/* The attackers upside down, except in the phone layout (the opposite of its condition below): the boxes
+   above the icon, and what slides out of them goes up */
+@media (width > 768px) and (aspect-ratio > 21/20) {
+    #attacker-side {
+        align-self: end;
+    }
+
+    #attacker-label {
+        top: auto;
+        bottom: 0;
+    }
+
+    #player-names #game-attacker {
+        .player-buttons {
+            order: 1;
+        }
+
+        .ai-choices,
+        .difficulty {
+            margin: 0 0 var(--gap);
+        }
+
+        .ai-choices label:has(input:checked)::after,
+        .difficulty label::after {
+            transform: scaleY(-1);
+        }
+
+        .ai-choices label:has(input:not(:checked)),
+        .slider {
+            top: auto;
+            bottom: 100%;
+        }
+
+        .ai-choices:not(.hovered, .open, :has(input:focus-visible)) label:has(input:not(:checked)),
+        .difficulty:not(.hovered, .open, :has(input:focus-visible), :has(input:active)) .slider {
+            transform: translateY(100%);
+            clip-path: inset(0 0 100% 0);
+        }
+    }
+}
+
 @media (prefers-reduced-motion: reduce) {
     .choices label,
     .slider {
@@ -494,12 +537,85 @@ body.inverted {
     text-align: right;
 }
 
-/* As wide as the board: right of it are the boxes of the attackers */
+/* As wide as the board: right of it, below the attackers, is the list of moves */
 #buttons-container {
+    position: relative;
     display: flex;
     justify-content: space-between;
     width: 70vh;
     margin: 2.5vh 26vh 0 0;
+}
+
+/* The list of moves, with the arrows that go back and forward below it: from the lower edge of the board
+   (1vh above this container and its margin) to the lower edge of the buttons (above the margin of the
+   last switch) */
+#moves {
+    position: absolute;
+    top: -3.5vh;
+    bottom: 2.5vh;
+    left: calc(100% + 2vh);
+    box-sizing: border-box;
+    width: 24vh;
+    display: grid;
+    grid-template: minmax(0, 1fr) 2.8vh / 1fr 1fr;
+    gap: 0.6vh;
+    padding: 0.6vh;
+    border: 1px solid #3a4a62;
+    border-radius: 0.5vh;
+    background-color: #10141c;
+
+    button {
+        min-width: 0;
+        height: 100%;
+        padding: 0;
+        border-radius: 0.3vh;
+        font-size: 2.4vh;
+        line-height: 1;
+    }
+}
+
+/* A line has its number and one move of each side */
+#move-list {
+    grid-column: 1 / -1;
+    position: relative;
+    display: grid;
+    grid-template-columns: auto 1fr 1fr;
+    align-content: start;
+    align-items: center;
+    column-gap: 0.4vh;
+    overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: #3a4a62 transparent;
+    color: #777;
+    font-size: max(10px, 1.4vh);
+
+    span {
+        text-align: right;
+    }
+
+    button {
+        height: auto;
+        padding: 0.25vh 0;
+        background: none;
+        color: #ccc;
+        font-size: inherit;
+        line-height: 1.2;
+    }
+
+    button:hover {
+        background-color: #2d3540;
+    }
+
+    /* The move that led to the position on the board; those after it are not on the board */
+    button.current {
+        background-color: #4a5a72;
+        color: white;
+        font-weight: bold;
+    }
+
+    button.current ~ button:not(:hover) {
+        color: #777;
+    }
 }
 
 #help-container {
@@ -683,20 +799,39 @@ button.small-btn {
     background-color: rgba(255, 255, 255, 0.6);
 }
 
-/* Move suggestion on a square: value for the side to move and share of the search */
-.policy-overlay {
+/* The texts of the arrows, in the squares they point to: the evaluation, and the share of the search of MCTS */
+.arrow-labels {
     position: absolute;
-    bottom: 2px;
-    right: 2px;
-    background-color: rgba(0, 0, 0, 0.75);
-    color: white;
-    font-size: max(9px, calc(var(--cell) * 0.15));
-    line-height: 1.2;
-    padding: 1px 3px;
-    border-radius: 3px;
-    pointer-events: none;
-    font-weight: bold;
+    left: 50%;
+    transform: translateX(-50%);
     z-index: 10;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 1px;
+    pointer-events: none;
+}
+
+/* Just outside the head of the arrow, whose widest one reaches 0.24 squares from the middle (drawArrow in
+   script.js) */
+.arrow-labels.top {
+    bottom: calc(50% + var(--cell) * 0.25);
+}
+
+.arrow-labels.bottom {
+    top: calc(50% + var(--cell) * 0.25);
+}
+
+/* The better the move (--strength, from 0 to 1), the darker, like its arrow */
+.arrow-label {
+    --grey: calc(105 - 70 * var(--strength));
+    background-color: rgb(var(--grey), var(--grey), var(--grey));
+    color: white;
+    font-size: max(9px, calc(var(--cell) * 0.165));
+    font-weight: bold;
+    line-height: 1.2;
+    padding: 0 0.25em;
+    border-radius: 3px;
     white-space: nowrap;
 }
 
@@ -1554,7 +1689,7 @@ button.ruleset-title {
     /* The board takes nearly the full width (leaving a slim rail for the coordinates) unless the
        screen is too short; --rest stays for the other things, more when a machine plays */
     #board-wrap {
-        --rest: 212px;
+        --rest: 248px;
         --cell: min(calc((100vw - 22px) / var(--n)), calc((100vh - var(--rest)) / var(--n)));
         display: grid;
         grid-template-columns: 16px auto;
@@ -1568,9 +1703,10 @@ button.ruleset-title {
         }
     }
 
-    #board-table {
-        grid-column: 2;
-        grid-row: 1;
+    #board-table,
+    #arrows {
+        grid-column: 2 / 3;
+        grid-row: 1 / 2;
     }
 
     .board-coords {
@@ -1602,7 +1738,7 @@ button.ruleset-title {
     }
 
     #board-and-players:has(#player-names .ai-choices:not(.hidden)) #board-wrap {
-        --rest: 248px;
+        --rest: 284px;
     }
 
     /* Below the board: the eval bar on one line, and the two sides next to each other */
@@ -1769,6 +1905,50 @@ button.ruleset-title {
         display: block;
         width: calc(100vw - 16px);
         margin: 10px 0 0;
+    }
+
+    /* The moves on one line above the buttons, between the two arrows */
+    #moves {
+        position: static;
+        display: flex;
+        width: auto;
+        height: 28px;
+        gap: 6px;
+        margin: 0 0 8px;
+        padding: 0;
+        border: none;
+        background: none;
+
+        button {
+            flex: none;
+            font-size: 20px;
+        }
+
+        > button {
+            width: 44px;
+            border-radius: 4px;
+        }
+    }
+
+    #back-btn {
+        order: -1;
+    }
+
+    #move-list {
+        flex: 1;
+        display: flex;
+        gap: 8px;
+        padding: 0 6px;
+        border-radius: 4px;
+        background-color: #10141c;
+        font-size: 12px;
+        scrollbar-width: none;
+
+        button {
+            height: 100%;
+            padding: 0 4px;
+            font-size: inherit;
+        }
     }
 
     #help-container {
@@ -2054,16 +2234,20 @@ button.ruleset-title {
         font-size: 12px;
     }
 
-    .policy-overlay {
-        padding: 0 2px;
-        bottom: 1px;
-        right: 1px;
+    .arrow-label {
+        padding: 0 1px;
     }
 
-    /* The label can be wider than its square: in the first column it must not leave the screen */
-    td:first-child .policy-overlay {
-        left: 1px;
-        right: auto;
+    /* A text can be wider than its square: in the outer columns it must not leave the screen */
+    td:first-child .arrow-labels {
+        left: 0;
+        transform: none;
+    }
+
+    td:last-child .arrow-labels {
+        left: auto;
+        right: 0;
+        transform: none;
     }
 
     #overlay {

@@ -15,7 +15,7 @@ http://localhost:8000). It does not work from `file://`, because it uses a Web W
 | `mcts.js` | Tree search guided by the network, a port of `mcts.py` (FPU, discount, temperature and tree reuse as in Python). |
 | `network.js` | Runs an ONNX model, building its input from the model's `.json` description. Of its four outputs the search uses the policy and the value; the ending probabilities and the moves left show in a card on the eval bar. |
 | `searchWorker.js`, `searchClient.js` | The network and the search run in a Web Worker, which keeps the last search's tree for the next analysis (not for the AI players); the client wraps the worker in promises. |
-| `script.js`, `index.html`, `styles.css` | The page: board, input, game set-up, AI players (a move that wins at once is played without a search), eval bar, move suggestions. |
+| `script.js`, `index.html`, `styles.css` | The page: board, input, game set-up, AI players (a move that wins at once is played without a search), eval bar, move suggestions, list of moves. |
 | `engine/` | The Minimax AI: an alpha-beta search with a small network, in C++ compiled to WebAssembly, and the Web Worker that runs it. It is a copy of a build made in another repository, see "Updating Minimax". |
 | `models.json` | The models the page offers, and the default model for each rule set. |
 
@@ -64,10 +64,10 @@ changes, change `PREFS_KEY` too.
 The attackers, the defenders, the eval bar and the move suggestions each have their own worker, because a
 weak player would otherwise find the results of a deeper search in the engine's memory.
 
-For the move suggestions the engine lists its three best moves (`bestMoves`), which takes `LIST_COST`
-times as many positions as finding only the best one. `SHARE_POINTS` turns their scores into the
-percentages and arrows; it depends on the scale of the scores, so check it after a change of the
-networks. Both are in `script.js`.
+For the move suggestions the engine lists its best moves (`bestMoves`): 3 on 7x7, 4 on 9x9 and 5 on 11x11
+(`MAX_ARROWS`). A list of N moves takes N ** `LIST_POWER` times as many positions as finding only the best
+one. `SHARE_POINTS` turns their scores into the strength of the arrows; it depends on the scale of the
+scores, so check it after a change of the networks. All are in `script.js`.
 
 ## Tests
 
