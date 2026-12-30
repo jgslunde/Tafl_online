@@ -1,4 +1,6 @@
 body {
+    --attackers-color: #262626;
+    --defenders-color: #e6e6e6;
     background-color: black;
     color: white;
     display: flex;
@@ -8,6 +10,12 @@ body {
     margin: 0;
     flex-direction: column;
     font-family: monospace;
+}
+
+/* "Invert piece colors" in the menu */
+body.inverted {
+    --attackers-color: #e6e6e6;
+    --defenders-color: #262626;
 }
 
 /* The rule set and messages above the board */
@@ -107,7 +115,7 @@ body {
     --icon: 5.4vh;
     font-size: 3.2vh;
     display: grid;
-    grid-template-rows: var(--icon) 1fr var(--icon);
+    grid-template-rows: auto 1fr var(--icon);
     align-items: center;
     margin-left: 2vh;
     width: var(--width);
@@ -346,37 +354,62 @@ body {
     }
 }
 
+/* The eval bar, below the icon of the defenders and above that of the attackers. The part of the
+   defenders is at their end; --attackers is the share of the other part (setEval in script.js). */
+#AI-eval:not(.hidden) {
+    align-self: stretch;
+    display: flex;
+    gap: 1.5vh;
+    margin: 2vh 0;
+}
+
 #eval-bar-container {
-    width: 100%;
-    height: 1.5vh;
-    background: linear-gradient(to right, #ffffff 0%, #888888 50%, #000000 100%);
-    border: 1px solid #666;
-    margin-top: 0.5vh;
+    --attackers: 0.5;
     position: relative;
-    border-radius: 0.3vh;
+    flex: none;
+    width: 2.6vh;
+    margin-left: calc((var(--icon) - 2.6vh) / 2 - 1px);  /* its middle is that of the icons */
+    overflow: hidden;
+    border: 1px solid #777;
+    border-radius: 0.5vh;
+    background-color: var(--attackers-color);
+    transition: opacity 0.3s ease;
 }
 
 #eval-bar {
+    width: 100%;
+    height: calc((1 - var(--attackers)) * 100%);
+    background-color: var(--defenders-color);
+    transition: height 0.3s ease, width 0.3s ease;
+}
+
+/* The middle, where nobody leads */
+#eval-bar-container::after {
+    content: '';
     position: absolute;
-    top: 0;
-    left: 50%;
-    width: 0.4vh;
-    height: 100%;
-    background-color: #ff0000;
-    transition: left 0.3s ease, opacity 0.3s ease;
-    border-radius: 0.2vh;
+    top: 50%;
+    left: 0;
+    width: 100%;
+    height: 2px;
+    background-color: #888;
+    transform: translateY(-50%);
 }
 
 /* The last evaluation, while the search for the new position has not reported yet */
-#eval-bar.stale {
-    opacity: 0.4;
+#eval-bar-container.stale {
+    opacity: 0.5;
 }
 
-#eval-detail {
-    font-size: 1.4vh;
-    color: #888;
-    margin-top: 0.5vh;
-    min-height: 1.4vh;
+#eval-text {
+    align-self: center;
+}
+
+/* "attackers leading", or why there is no number yet */
+#eval-leader {
+    min-height: 1.4em;
+    color: #aaa;
+    font-size: 1.6vh;
+    line-height: 1.4;
 }
 
 /* The network's outlook: a card that shows while the pointer is on the eval bar (or after a tap) */
@@ -388,11 +421,10 @@ body {
 #eval-outlook {
     display: none;
     position: absolute;
-    top: 100%;
+    top: calc(50% + 4vh);
     right: 0;
     z-index: 30;
     width: 36vh;
-    margin-top: 1vh;
     padding: 1.2vh 1.6vh;
     background-color: rgba(16, 20, 28, 0.97);
     border: 1px solid #3a4a62;
@@ -423,6 +455,7 @@ body {
 
 /* The value, "Moves left" and each ending: text on the left, number on the right */
 #outlook-value,
+#outlook-search,
 #outlook-moves,
 #outlook-endings li {
     display: grid;
@@ -430,8 +463,8 @@ body {
     column-gap: 2vh;
 }
 
-/* The value belongs to the eval bar, not to the network's expectations below it */
-#outlook-value {
+/* The value and the search belong to the eval bar, not to the network's expectations below them */
+#outlook-search {
     padding-bottom: 0.6vh;
     margin-bottom: 0.8vh;
     border-bottom: 1px solid #3a4a62;
@@ -627,11 +660,13 @@ button.small-btn {
     pointer-events: none;
 }
 
-#board.attacker td.legal-move::after {
+#board.attacker td.legal-move::after,
+.inverted #board.defender td.legal-move::after {
     background-color: rgba(0, 0, 0, 0.5);
 }
 
-#board.defender td.legal-move::after {
+#board.defender td.legal-move::after,
+.inverted #board.attacker td.legal-move::after {
     background-color: rgba(255, 255, 255, 0.6);
 }
 
@@ -1110,6 +1145,10 @@ label:has(.info-icon:hover, .info-icon:focus-visible, .info-icon.open) + .info-t
     margin: 1.2vh 0 0;
 }
 
+#ng-colors {
+    margin-top: 1.2vh;
+}
+
 #ng-ruleset-name {
     color: white;
     font-weight: bold;
@@ -1445,11 +1484,6 @@ button.ruleset-title {
     }
 }
 
-/* "Eval:" above the value (on one line on phones) */
-.eval-title {
-    display: block;
-}
-
 /* The switches of the eval bar and the suggestions, left below the board, level with the buttons */
 #play-options {
     position: relative;
@@ -1648,6 +1682,7 @@ button.ruleset-title {
         display: flex;
         align-items: center;
         gap: 8px;
+        margin: 0;
     }
 
     /* Above the eval bar (which is in the middle of the screen), over the board */
@@ -1669,32 +1704,42 @@ button.ruleset-title {
         column-gap: 16px;
     }
 
-    .eval-title {
-        display: inline;
-        color: #888;
+    /* On one line: the number, the bar from the defenders on the left to the attackers on the right, and who leads */
+    #eval-text {
+        display: contents;
+    }
+
+    #eval-value {
+        order: -1;
+        min-width: 5ch;
     }
 
     #eval-bar-container {
         flex: 1;
-        height: 7px;
+        width: auto;
+        height: 9px;
         margin: 0;
         border-radius: 3px;
     }
 
-    #eval-value {
-        min-width: 5ch;
-    }
-
     #eval-bar {
-        width: 3px;
+        width: calc((1 - var(--attackers)) * 100%);
+        height: 100%;
     }
 
-    #eval-detail {
-        min-width: 14ch;
-        min-height: 0;
-        margin: 0;
+    #eval-bar-container::after {
+        top: 0;
+        left: 50%;
+        width: 2px;
+        height: 100%;
+        transform: translateX(-50%);
+    }
+
+    #eval-leader {
+        min-width: 17ch;
         font-size: 10px;
         text-align: right;
+        white-space: nowrap;
     }
 
     /* One row of buttons */
@@ -1896,7 +1941,7 @@ button.ruleset-title {
     /* Only the lines: there is no room for the titles */
     .menu-heading {
         height: 1px;
-        margin: 10px 0;
+        margin: 8px 0;
         overflow: hidden;
         font-size: 0;
         gap: 0;
@@ -1963,8 +2008,12 @@ button.ruleset-title {
     }
 
     #menuText .warning {
-        font-size: 12px;
-        margin: 6px 0 0;
+        font-size: 11px;
+        margin: 4px 0 0;
+    }
+
+    #ng-colors {
+        margin-top: 8px;
     }
 
     #menuText .range-ends {

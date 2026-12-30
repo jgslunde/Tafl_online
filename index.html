@@ -31,16 +31,19 @@
                 <div id="defender-label"><span class="side-name">Defender:</span> <span class="side-type">Human</span></div>
                 <div id="game-defender" role="group" aria-label="Defender"></div>
             </div>
+            <!-- Between the two players: the longer the part of a side, the better for it -->
             <div id="AI-eval" class="hidden">
-                <span class="eval-title">Eval:</span>
-                <span id="eval-value">–</span>
                 <div id="eval-bar-container">
                     <div id="eval-bar"></div>
                 </div>
-                <div id="eval-detail"></div>
-                <!-- The network's outlook: on hover, or after a tap on a touch screen -->
+                <div id="eval-text">
+                    <div id="eval-value">–</div>
+                    <div id="eval-leader"></div>
+                </div>
+                <!-- More about the evaluation, and the network's outlook: on hover, or after a tap on a touch screen -->
                 <div id="eval-outlook" role="tooltip">
                     <div id="outlook-value"><span>Value (−1 to +1)</span><span>–</span></div>
+                    <div id="outlook-search"><span>Search</span><span id="eval-detail"></span></div>
                     <div class="outlook-title">The network expects</div>
                     <div id="outlook-moves"></div>
                     <ol id="outlook-endings"></ol>
@@ -90,8 +93,8 @@
                     The cogwheels of both have a choice between Minimax and MCTS, and their strength.
                 </p>
                 <p>
-                    Point at the eval bar (tap it on a phone) to see the value behind the evaluation, and what the
-                    network expects from the current position: how many more moves the game will last (the moves of
+                    Point at the eval bar (tap it on a phone) to see the value behind the evaluation, how many
+                    positions were searched, and what the network expects from the current position: how many more moves the game will last (the moves of
                     both sides counted), and how likely each way of ending it is.
                     These expectations are the network's own guesses, without a search.
                 </p>
@@ -125,15 +128,19 @@
                     <span>Rules: <span id="ng-ruleset-name"></span></span>
                     <button id="change-rules" class="small-btn">Change rules</button>
                 </div>
+                <label id="ng-colors" class="switch hint" for="ng-invert">
+                    <span>Invert piece colors</span>
+                    <input type="checkbox" id="ng-invert" role="switch">
+                </label>
                 <div class="menu-heading">Players</div>
                 <div class="menu-grid">
                     <div>
-                        <div class="field">Attackers (black)</div>
-                        <div id="ng-attacker" role="group" aria-label="Attackers (black)"></div>
+                        <div class="field">Attackers (<span id="ng-attacker-color">black</span>)</div>
+                        <div id="ng-attacker" role="group" aria-label="Attackers"></div>
                     </div>
                     <div>
-                        <div class="field">Defenders (white)</div>
-                        <div id="ng-defender" role="group" aria-label="Defenders (white)"></div>
+                        <div class="field">Defenders (<span id="ng-defender-color">white</span>)</div>
+                        <div id="ng-defender" role="group" aria-label="Defenders"></div>
                     </div>
                 </div>
                 <div class="menu-heading">Analysis during the game</div>

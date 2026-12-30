@@ -16,6 +16,7 @@ const SIDES = ['attacker', 'defender'];
 const SIDE_NAMES = ['Attacker', 'Defender'];
 const ANALYSES = ['eval', 'suggestions'];  // the eval bar and the move suggestions
 const PIECE_GLYPHS = { [ATTACKER]: '⚫', [DEFENDER]: '⚪', [KING]: '⬜' };
+const INVERTED_GLYPHS = { [ATTACKER]: '⚪', [DEFENDER]: '⚫', [KING]: '⬛' };
 const PIECE_CLASSES = { [ATTACKER]: 'attacker', [DEFENDER]: 'defender', [KING]: 'king' };
 // Previous positions a game keeps, for networks with history input planes
 const KEEP_BOARDS = 32;
@@ -253,6 +254,7 @@ const app = {
         suggestions: { on: false, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
     },
     // How varied the players are, from 0 (always the best move) on (one of the TEMPERATURES)
+    invertColors: false,  // black defenders and white attackers
     temperature: { minimax: DEFAULT_TEMPERATURE, mcts: DEFAULT_TEMPERATURE },
     started: false,       // a game has been started from the menu (before, the board is only a backdrop)
     paused: true,         // the menu is open: no AI moves and no analysis
@@ -633,7 +635,7 @@ async function playMove(move, { slide = true } = {}) {
     clearSuggestions();
     render();
     const from = moveFrom(move), to = moveTo(move);
-    if (slide) await slidePiece(from, to, PIECE_GLYPHS[app.game.board[from]]);
+    if (slide) await slidePiece(from, to, pieceGlyph(app.game.board[from]));
     if (epoch !== app.epoch) return;
     app.history.push({ game: app.game.clone(), lastMove: app.lastMove });
     const before = app.game.board.slice();
@@ -642,7 +644,7 @@ async function playMove(move, { slide = true } = {}) {
     render();
     flashLastMove();
     if (captured.length) {
-        await fadeOutPieces(captured.map(sq => [sq, PIECE_GLYPHS[before[sq]]]));
+        await fadeOutPieces(captured.map(sq => [sq, pieceGlyph(before[sq])]));
         if (epoch !== app.epoch) return;
     }
     app.animating = false;
@@ -669,6 +671,19 @@ function undo() {
 // Board display and input
 // ----------------------------------------------------------------------------------------------
 
+/** The sign of a piece, in the colors chosen in the menu; '' for an empty square. */
+const pieceGlyph = (piece) => (app.invertColors ? INVERTED_GLYPHS : PIECE_GLYPHS)[piece] || '';
+
+/** Show the board, the menu and the eval bar in the colors of app.invertColors. */
+function showColors() {
+    document.body.classList.toggle('inverted', app.invertColors);
+    $('ng-invert').checked = app.invertColors;
+    $('ng-attacker-color').textContent = app.invertColors ? 'white' : 'black';
+    $('ng-defender-color').textContent = app.invertColors ? 'black' : 'white';
+    drawBoardChoices();
+    if (app.game) render();
+}
+
 /** Fill a table body with the squares and pieces of a game; returns {td, piece} for each square. */
 function drawSquares(tbody, game) {
     const { N, isCorner, throneSq } = game;  // corners only where the king escapes to one
@@ -684,7 +699,7 @@ function drawSquares(tbody, game) {
             if (sq === throneSq) td.classList.add('throne');
             const piece = document.createElement('span');
             piece.className = 'piece';
-            piece.textContent = PIECE_GLYPHS[game.board[sq]] || '';
+            piece.textContent = pieceGlyph(game.board[sq]);
             td.appendChild(piece);
             tr.appendChild(td);
             cells.push({ td, piece });
@@ -726,7 +741,7 @@ function render() {
     for (let sq = 0; sq < app.cells.length; sq++) {
         const { td, piece } = app.cells[sq];
         const p = g.board[sq];
-        piece.textContent = PIECE_GLYPHS[p] || '';
+        piece.textContent = pieceGlyph(p);
         td.classList.toggle('attacker', p === ATTACKER);
         td.classList.toggle('defender', p === DEFENDER);
         td.classList.toggle('king', p === KING);
@@ -823,7 +838,7 @@ function startDrag(event) {
     press.size = rect.width;
     const ghost = document.createElement('div');
     ghost.className = 'moving-piece dragged-piece';
-    ghost.textContent = PIECE_GLYPHS[app.game.board[press.sq]];
+    ghost.textContent = pieceGlyph(app.game.board[press.sq]);
     Object.assign(ghost.style, {
         width: `${rect.width}px`, height: `${rect.height}px`, fontSize: getComputedStyle(td).fontSize,
     });
@@ -1024,8 +1039,9 @@ function showMinimax(key, result) {
     if (key === 'eval') {
         // A score of 30000 - n is a win in n moves
         const movesToWin = 30000 - Math.abs(result.score);
-        setEval(toAttackerView(valueOf(result.score)),
-            movesToWin < 1000 ? `win in ${countText(movesToWin, 'move')}` : countText(result.nodes, 'position'));
+        const value = toAttackerView(valueOf(result.score));
+        const winner = value > 0 ? 'attackers' : 'defenders';
+        setEval(value, countText(result.nodes, 'position'), null, movesToWin < 1000 ? `${winner} win in ${countText(movesToWin, 'move')}` : null);
         return;
     }
     // The first move is the best one. The score of another one can still be higher, from a less deep search
@@ -1102,30 +1118,34 @@ function chessScore(value) {
 /**
  * Show an evaluation from the attackers' side (+1 attackers win), or null for none. Without a value
  * the bar stays where the last one put it, dimmed, so a new search moves it on from there.
- * The number shown is a chess-like score made from the value; `text` replaces it (for a proven win
- * and a finished game).
+ * The number shown is a chess-like score made from the value, and below it is who leads. `text` and
+ * `leader` replace them (for a proven win and a finished game). `detail` is the number of positions for the
+ * card, or why there is no value yet, which then shows below the bar's number.
  */
-function setEval(value, detail, text = null) {
+function setEval(value, detail, text = null, leader = null) {
     updateEvalVisibility();
-    const valueEl = $('eval-value');
-    const bar = $('eval-bar');
+    const bar = $('eval-bar-container');
     const missing = value === null || value === undefined || Number.isNaN(value);
     bar.classList.toggle('stale', missing);
     if (missing) {
-        valueEl.textContent = '–';
+        $('eval-value').textContent = '–';
+        $('eval-leader').textContent = detail;
     } else {
         const score = chessScore(value);
-        valueEl.textContent = text || `${score >= 0 ? '+' : ''}${score.toFixed(Math.abs(score) < 10 ? 2 : 1)}`;
-        bar.style.left = `${((Math.max(-1, Math.min(1, value)) + 1) / 2) * 100}%`;
+        const number = score.toFixed(Math.abs(score) < 10 ? 2 : 1);
+        $('eval-value').textContent = text || `${score >= 0 ? '+' : ''}${number}`;
+        $('eval-leader').textContent = leader || (Number(number) === 0 ? 'even' : `${score > 0 ? 'attackers' : 'defenders'} leading`);
+        // The part of the bar that belongs to the attackers (styles.css)
+        bar.style.setProperty('--attackers', (Math.max(-1, Math.min(1, value)) + 1) / 2);
     }
     // The value itself (-1 to +1) is in the outlook card
     $('outlook-value').children[1].textContent = missing ? '–' : `${value >= 0 ? '+' : ''}${value.toFixed(3)}`;
-    $('eval-detail').textContent = detail || '';
+    $('eval-detail').textContent = detail;
 }
 
 /** Put the eval bar back in the middle: for a new game, or another kind of evaluation. */
 function centerEval() {
-    $('eval-bar').style.left = '50%';
+    $('eval-bar-container').style.setProperty('--attackers', 0.5);
 }
 
 function clearSuggestions() {
@@ -1309,7 +1329,7 @@ function showGameOver() {
     $('winMessage').innerHTML = `${winner ? `${winner} win!` : 'Draw!'}<small>${reason} Click to see the board.</small>`;
     $('overlay').classList.remove('hidden');
     const result = g.winner === null ? 0 : g.winner === ATTACKER_PLAYER ? 1 : -1;
-    setEval(result, 'game over', ['defenders won', 'draw', 'attackers won'][result + 1]);
+    setEval(result, '–', 'Game over', ['defenders won', 'draw', 'attackers won'][result + 1]);
     showOutlook();
 }
 
@@ -1656,6 +1676,7 @@ function savePrefs() {
             players: app.players,
             analysis: app.analysis,
             temperature: app.temperature,
+            invertColors: app.invertColors,
         }));
     } catch (e) {
         // Private windows and blocked storage: nothing is remembered, which is fine
@@ -1679,6 +1700,7 @@ function applyPrefs(prefs) {
             if (saved.eloBySize && Number.isFinite(saved.eloBySize[size])) app.analysis[key].eloBySize[size] = saved.eloBySize[size];
         }
     }
+    app.invertColors = Boolean(prefs.invertColors);
     for (const type of Object.keys(app.temperature)) {
         if (prefs.temperature && Number.isFinite(prefs.temperature[type])) app.temperature[type] = prefs.temperature[type];
     }
@@ -1785,6 +1807,12 @@ function bindEvents() {
         chooseMenuRules(RULESETS[DEFAULT_RULESETS[event.target.value]]);
     });
     $('change-rules').addEventListener('click', openRulesScreen);
+    // The colors count at once, also for the game being played
+    $('ng-invert').addEventListener('change', (event) => {
+        app.invertColors = event.target.checked;
+        savePrefs();
+        showColors();
+    });
     $('ng-start').addEventListener('click', startGameFromMenu);
     $('menu-back').addEventListener('click', closeMenu);
     $('menu-close').addEventListener('click', closeMenu);
@@ -1844,7 +1872,7 @@ async function init() {
     const prefs = loadPrefs();
     applyPrefs(prefs);
     bindEvents();
-    drawBoardChoices();
+    showColors();
     if (!client) showStatus('The search worker could not start; open the page through a web server (python3 serve.py).', true, 0);
     try {
         await loadManifest();
