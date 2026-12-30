@@ -62,7 +62,7 @@
                 <p>
                     "MCTS" is trained by reinforcement learning, as AlphaZero was. A neural network (NN)
                     suggests moves and judges positions, and a Monte Carlo tree search (MCTS) guided by it looks
-                    ahead. More simulations make it stronger and slower.
+                    ahead. The more positions it searches, the stronger and slower it is.
                     A network plays well only under the rules it was trained with; the main menu warns when
                     the rules differ.
                 </p>
@@ -71,6 +71,13 @@
                     that cannot matter (alpha-beta search), and judges the positions with a small, fast neural
                     network that learned from the big ones. More positions make it stronger and slower. It plays one rule set on each board: Brandubh 2.5W,
                     Sami Tablut and Copenhagen Hnefatafl.
+                </p>
+                <p>
+                    The Elo of a machine is on the scale of the players of aagenielsen.dk, where about 1500 is
+                    average. It can be wrong by 100 to 200 points. Above about 2200 there are no people to
+                    compare with, so it only says how often a machine beats weaker ones. At its weakest levels, MCTS
+                    searches only 1 position and has a high temperature (T), which makes its moves more random.
+                    The Elos hold for the networks that a game starts with.
                 </p>
                 <p>
                     The evaluation is shown from the attackers' side: positive when they are ahead, negative when the
@@ -199,10 +206,13 @@
                 <div class="hint">
                     Minimax has a small network of its own for Brandubh 2.5W, Sami Tablut and Copenhagen Hnefatafl.
                 </div>
-                <label class="field">Temperature: <span id="minimax-temperature-value">0.60</span>
-                    <input type="range" id="minimax-temperature-slider" min="0" max="1" step="0.05" value="0.6">
-                </label>
-                <div class="hint">Randomness of the moves. 0 always plays the best move it finds, so games can repeat. Up to 1 it chooses among moves that are about as good, and plays only a little weaker.</div>
+                <label class="field" for="minimax-temperature-slider">Temperature: <span id="minimax-temperature-value">0.60</span></label>
+                <!-- The steps are the TEMPERATURES in script.js, with larger ones above 1 -->
+                <div class="temperature">
+                    <input type="range" id="minimax-temperature-slider" class="track" min="0" max="28" step="1" value="12">
+                    <div class="range-ends"><span>0</span><span>1</span><span>10</span></div>
+                </div>
+                <div class="hint">Randomness of the moves. 0 always plays the best move it finds, so games can repeat. Up to 1 it chooses among moves that are about as good, and plays only a little weaker. Above 1 it plays below its Elo.</div>
 
                 <div class="panel-subtitle">MCTS</div>
                 <label class="field">Network for this board
@@ -210,10 +220,14 @@
                 </label>
                 <div id="model-warning" class="warning hidden"></div>
                 <div id="model-note" class="hint"></div>
-                <label class="field">Temperature: <span id="mcts-temperature-value">0.60</span>
-                    <input type="range" id="mcts-temperature-slider" min="0" max="1" step="0.05" value="0.6">
-                </label>
-                <div class="hint">Randomness of the moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play.</div>
+                <label class="field" for="mcts-temperature-slider">Temperature: <span id="mcts-temperature-value">0.60</span></label>
+                <!-- The steps are the TEMPERATURES in script.js, with larger ones above 1 -->
+                <div class="temperature">
+                    <input type="range" id="mcts-temperature-slider" class="track" min="0" max="28" step="1" value="12">
+                    <div class="range-ends"><span>0</span><span>1</span><span>10</span></div>
+                </div>
+                <div id="temperature-fixed" class="hint warning hidden"></div>
+                <div class="hint">Randomness of the moves. 0 always plays the most searched move; 0.4 to 0.6 gives varied yet strong play. Above 1 it plays below its Elo.</div>
                 <label class="field">c_puct (exploration): <span id="cpuct-value">1.50</span>
                     <input type="range" id="cpuct-slider" min="0.5" max="4" step="0.1" value="1.5">
                 </label>
@@ -328,14 +342,14 @@
                 how a human would play a game than Minimax.
             </div>
         </div>
-        <!-- The number of simulations or positions is next to the Elo, or above the slider for the players next
-             to the board -->
+        <!-- The number of positions is below or next to the Elo, or above the slider for the players next to
+             the board -->
         <div id="PREFIX-strength" class="difficulty hidden">
-            <label for="PREFIX-elo"><span>Elo <span id="PREFIX-elo-value">2000</span></span> <span class="count"></span></label>
+            <label for="PREFIX-elo"><span class="elo">Elo: <span id="PREFIX-elo-value">1500</span></span> <span class="count"></span></label>
             <div class="slider">
                 <div class="count"></div>
-                <input type="range" id="PREFIX-elo" class="elo" min="1000" max="4000" step="200" value="2000">
-                <div class="range-ends"><span>1000</span><span>4000</span></div>
+                <input type="range" id="PREFIX-elo" class="track" min="1000" max="3600" step="100" value="1500">
+                <div class="range-ends"><span>1000</span><span>3600</span></div>
             </div>
         </div>
     </template>

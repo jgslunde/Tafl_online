@@ -55,8 +55,11 @@ Minimax has a network for one rule set of each board size: `brandubh_2_5w`, `sam
 When a network for another rule set replaces one of them, change `MINIMAX_RULESETS` in `script.js`.
 
 Its strength is the number of positions it visits per move, so it plays equally well on slow and fast
-devices. The page shows it as an Elo, and the simulations of MCTS too. `ELO_FIT` in `script.js` has the
-formula for both, which no longer holds after a change of the engine or of a default network.
+devices. The page shows it as an Elo, and the simulations of MCTS too (it calls both "positions"). `RATINGS` in `script.js` has the
+formula for both, from `RATINGS.md` in the `tafl_stockfish` repository, where section 7 says how to rate a new
+network. It no longer holds after a change of the engine or of a default network (`brandubh_2_5w`,
+`sami_tablut` and `copenhagen` in `models.json`). Players have old Elos in their browsers: when the scale
+changes, change `PREFS_KEY` too.
 
 The attackers, the defenders, the eval bar and the move suggestions each have their own worker, because a
 weak player would otherwise find the results of a deeper search in the engine's memory.

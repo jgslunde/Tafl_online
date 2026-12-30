@@ -2,8 +2,11 @@
   "about": "The network models the page offers. Each entry names an .onnx file and its description (.json, as written by convert_to_onnx.py in the training code); board size, input planes, the rule set it was trained with and its search settings are read from the description. 'defaults' picks the model a new game of each rule set starts with; other rule sets of the same board size use the first model of that size.",
   "defaults": {
     "brandubh_2": "brandubh_2_baseline_400",
-    "brandubh_2_5w": "brandubh_2_5w_line_200",
-    "sami_tablut": "sami_tablut_baseline_600",
+    "brandubh_2_5w": "brandubh_2_5w_weakproof_1000",
+    "sami_tablut": "sami_tablut_line_538",
+    "sami_tablut_2026": "sami_tablut_line_538",
+    "sea_battle_9x9": "sami_tablut_line_538",
+    "market_hnefatafl": "sami_tablut_line_538",
     "copenhagen": "copenhagen_line_gpool_3800",
     "fetlar": "copenhagen_line_gpool_3800",
     "historical_lewis": "copenhagen_line_gpool_3800",
@@ -33,11 +36,25 @@
       "note": "Iteration 200 of the Brandubh 2.5W line network run."
     },
     {
+      "id": "brandubh_2_5w_weakproof_1000",
+      "name": "Line 4x32 · mobility planes · weakproof · it. 1000",
+      "onnx": "checkpoints/brandubh_2_5w_line_4x32_mobility_weakproof_iter_1000.onnx",
+      "info": "checkpoints/brandubh_2_5w_line_4x32_mobility_weakproof_iter_1000.json",
+      "note": "Iteration 1000 of the Brandubh 2.5W weakproof line network run."
+    },
+    {
       "id": "sami_tablut_baseline_600",
       "name": "ResNet 6x48 · baseline · it. 600",
       "onnx": "checkpoints/sami_tablut_baseline_iter_600.onnx",
       "info": "checkpoints/sami_tablut_baseline_iter_600.json",
       "note": "Early in training (iteration 600)."
+    },
+    {
+      "id": "sami_tablut_line_538",
+      "name": "Line 6x48 · global pool · mobility planes · it. 538",
+      "onnx": "checkpoints/sami_tablut_line_6x48_gpool_mobility_iter_538.onnx",
+      "info": "checkpoints/sami_tablut_line_6x48_gpool_mobility_iter_538.json",
+      "note": "Iteration 538 of the Sami Tablut line network run."
     },
     {
       "id": "copenhagen_baseline_400",

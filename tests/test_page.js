@@ -155,6 +155,7 @@ async function main() {
         };
         const setSelect = (id, value) => evaluate(`(() => { const s = document.getElementById('${id}'); s.value = '${value}'; s.dispatchEvent(new Event('change')); })()`);
         const setRange = (id, value) => evaluate(`(() => { const s = document.getElementById('${id}'); s.value = '${value}'; for (const type of ['input', 'change']) s.dispatchEvent(new Event(type, { bubbles: true })); })()`);
+        const setTemperature = (type, value) => evaluate(`TEMPERATURES.indexOf(${value})`).then(step => setRange(`${type}-temperature-slider`, step));
         const click = (selector) => evaluate(`document.querySelector('${selector}').click()`);
         const idle = () => waitFor('!app.animating', 'the animation to end');
         // Real input events (pointer events in the page), at the centre of a square
@@ -259,7 +260,7 @@ async function main() {
             await mouse('mouseReleased', x, y, 0);
         };
         await clickOn('#ng-defender label:nth-child(2) svg');
-        check(await evaluate('chosenPlayer("ng-defender")') === 'mcts' && !(await hidden('ng-defender-ai')) && !(await hidden('ng-defender-strength')) && await menuStrength('defender') === 'Elo 2000 120 simulations' &&
+        check(await evaluate('chosenPlayer("ng-defender")') === 'mcts' && !(await hidden('ng-defender-ai')) && !(await hidden('ng-defender-strength')) && await menuStrength('defender') === 'Elo: 1500 Search: 5 positions' &&
             await evaluate('chosenPlayer("ng-attacker")') === 'human' && await hidden('ng-attacker-ai'), 'a click on the machine icon of the defenders chooses MCTS for them only');
         await clickOn('#ng-defender-ai label:nth-child(1)');
         check(await evaluate('chosenPlayer("ng-defender")') === 'minimax' && (await menuStrength('defender')).endsWith('positions') &&
@@ -296,10 +297,11 @@ async function main() {
                     await choosePlayer('defender', defender);
                     seen.add(await places());
                 }
+                // The shortest and the longest count next to the Elo
+                for (const elo of attacker === 'human' ? [] : [1000, 1200, 1900, 4000]) { await setRange('ng-attacker-elo', elo); seen.add(await places()); }
             }
+            await setRange('ng-attacker-elo', 1500);
             await choosePlayer('attacker', 'human');
-            for (const elo of [1000, 4000]) { await setRange('ng-attacker-elo', elo); seen.add(await places()); }
-            await setRange('ng-attacker-elo', 2000);
             return seen.size === 1;
         };
         check(await nothingMoves(), 'nothing in the menu moves when a human or a machine is chosen');
@@ -314,9 +316,9 @@ async function main() {
             check(await popupShown(`ng-${key}`) && (await evaluate(`document.querySelector('#ng-${key} .popup p').textContent`)).includes(word) && await switches() === 'true,false',
                 'the cogwheel opens them, with an explanation, and does not turn the switch');
         }
-        check(!(await popupShown('ng-eval')) && await analysisShown('ng', 'suggestions') === 'mcts Elo 2400 2.5K simulations', 'only one is open; on 7x7 it starts with MCTS at 2400 Elo');
+        check(!(await popupShown('ng-eval')) && await analysisShown('ng', 'suggestions') === 'mcts Elo: 1950 Search: 3.4K positions', 'only one is open; on 7x7 it starts with MCTS at 1950 Elo');
         await clickOn('#ng-suggestions-ai label:nth-of-type(1)');
-        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'minimax Elo 2400 10K positions', 'a click inside chooses Minimax, with the positions for a list of moves, and they stay open');
+        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'minimax Elo: 1950 Search: 15K positions', 'a click inside chooses Minimax, with the positions for a list of moves, and they stay open');
         await screenshot('start_menu_settings.png');
         await clickOn('#ng-suggestions-ai label:nth-of-type(2) .info-icon');
         check(await evaluate('document.getElementById("ng-suggestions-mcts-info").getBoundingClientRect().top >= document.getElementById("ng-suggestions-ai").getBoundingClientRect().bottom') && (await analysisShown('ng', 'suggestions')).startsWith('minimax'), 'the "i" of MCTS explains it there too, below the buttons');
@@ -324,12 +326,14 @@ async function main() {
         await escape();
         check(!(await popupShown('ng-suggestions')) && (await analysisShown('ng', 'suggestions')).startsWith('mcts'), 'Escape closes them');
         // Each board size has its own Elo, kept while the menu is open
-        await setRange('ng-eval-elo', 1800);
+        await setRange('ng-eval-elo', 1650);
         await chooseSize(11);
-        check(await analysisShown('ng', 'eval') === 'mcts Elo 3600 320 simulations', 'on 11x11 the eval bar starts with 3600 Elo');
+        check(await analysisShown('ng', 'eval') === 'mcts Elo: 2800 Search: 260 positions', 'on 11x11 the eval bar starts with 2800 Elo');
         await chooseSize(7);
-        check(await analysisShown('ng', 'eval') === 'mcts Elo 1800 25 simulations', 'and 7x7 keeps the Elo chosen for it');
-        await setRange('ng-eval-elo', 2400);
+        check(await analysisShown('ng', 'eval') === 'mcts Elo: 1650 Search: 34 positions', 'and 7x7 keeps the Elo chosen for it');
+        await setRange('ng-eval-elo', 1000);
+        check(await analysisShown('ng', 'eval') === 'mcts Elo: 1400 Search: 1 position', 'the eval bar starts with 1 simulation of MCTS, without the weaker levels of the players');
+        await setRange('ng-eval-elo', 1950);
         // The text of a switch belongs to the switch: it turns it, and does not open the settings
         const onText = async (id) => { const [x, y] = await evaluate(`(() => { const r = document.querySelector('label[for=${id}] span').getBoundingClientRect(); return [r.left + 10, r.top + r.height / 2]; })()`); return [x, y]; };
         for (const state of ['false,false', 'true,false']) {
@@ -375,28 +379,33 @@ async function main() {
         await chooseSize(7);
         // Minimax plays one rule set per board size; choosing other rules replaces it
         check(await aiOffered('mcts') && await aiOffered('minimax') &&
-            await evaluate('newGameForm.model().id') === 'brandubh_2_5w_line_200' && await hidden('ng-warning'),
+            await evaluate('newGameForm.model().id') === 'brandubh_2_5w_weakproof_1000' && await hidden('ng-warning'),
             'it offers both AIs, with the Brandubh 2.5W network');
-        // The Elo sliders: the numbers of the formula, and the ends that MCTS cannot reach
-        const counts = (type, size, from, to) => evaluate(`Array.from({ length: (${to} - ${from}) / 200 + 1 }, (_, i) => searchCount('${type}', ${size}, ${from} + 200 * i)).join()`);
-        check(await counts('minimax', 7, 1000, 4000) === '7,18,44,110,260,630,1500,3700,9000,22000,53000,130000,310000,760000,1800000,4500000' &&
-            await counts('minimax', 9, 1000, 4000) === '29,47,77,130,210,340,560,920,1500,2500,4100,6700,11000,18000,30000,49000' &&
-            await counts('minimax', 11, 1000, 4000) === '23,36,55,86,130,210,320,490,760,1200,1800,2800,4400,6700,10000,16000', 'the positions of Minimax from 1000 to 4000 Elo');
-        check(await counts('mcts', 7, 1400, 3000) === '1,5,25,120,540,2500,11000,53000,240000' && await counts('mcts', 9, 1800, 3400) === '2,6,19,61,200,670,2200,7300,24000' &&
-            await counts('mcts', 11, 2200, 4000) === '1,3,6,13,29,64,140,320,720,1600', 'the simulations of MCTS from its lowest to its highest Elo');
-        for (const [rules, type, lowest, highest, last] of [['brandubh_2_5w', 'mcts', 1400, 3000, '240K simulations'], ['brandubh_2_5w', 'minimax', 1000, 4000, '4.5M positions'],
-            ['brandubh_2', 'mcts', 1400, 3000, '240K simulations'], ['sami_tablut', 'mcts', 1800, 3400, '24K simulations'], ['copenhagen', 'mcts', 2200, 4000, '1.6K simulations'], ['copenhagen', 'minimax', 1000, 4000, '16K positions']]) {
+        check(await evaluate('parseFloat(getComputedStyle(document.querySelector("#ng-defender-strength .elo")).fontSize) > parseFloat(getComputedStyle(document.querySelector("#ng-defender-strength .count")).fontSize)'), 'the Elo is larger than the count below it');
+        // The Elo sliders: the numbers of the formula in RATINGS.md, and the ends that an AI cannot reach
+        const counts = (type, size, from, to, step) => evaluate(`Array.from({ length: (${to} - ${from}) / ${step} + 1 }, (_, i) => searchCount('${type}', ${size}, ${from} + ${step} * i)).join()`);
+        check(await counts('minimax', 7, 1050, 2050, 50) === '10,13,16,20,26,32,41,53,69,91,120,160,230,330,490,770,1300,2400,5500,17000,140000' &&
+            await counts('minimax', 9, 1000, 3500, 250) === '17,41,99,240,620,1700,5200,18000,82000,580000,11000000' &&
+            await counts('minimax', 11, 1000, 3250, 250) === '11,29,68,150,330,720,1600,4100,12000,49000' && await counts('minimax', 11, 3600, 3600, 1) === '2800000', 'the positions of Minimax are those of RATINGS.md');
+        check(await counts('mcts', 7, 1000, 2000, 250) === '1,1,5,120,14000' && await counts('mcts', 9, 1500, 2750, 250) === '1,3,20,140,970,7300' &&
+            await counts('mcts', 11, 1750, 3000, 250) === '1,2,8,37,180,1100', 'and so are the simulations of MCTS');
+        check(await evaluate('[[7, 1400], [7, 1371], [7, 1245], [7, 1308], [9, 1008], [11, 1895], [11, 1225], [11, 1172]].map(([size, elo]) => weakTemperature(size, elo)).join()') === ',,1.5,1.25,2,,3,5',
+            'below the rating of 1 simulation, MCTS gets a higher temperature');
+        for (const [rules, type, lowest, highest, first, last] of [['brandubh_2_5w', 'mcts', 1000, 2050, '1 position, T 2.8', '170K positions'], ['brandubh_2_5w', 'minimax', 1050, 2050, '10 positions', '140K positions'],
+            ['sami_tablut', 'mcts', 1000, 2900, '1 position, T 2.0', '27K positions'], ['sami_tablut', 'minimax', 1000, 3500, '17 positions', '11M positions'],
+            ['fetlar', 'mcts', 1200, 3200, '1 position, T 3.9', '6.6K positions'], ['copenhagen', 'mcts', 1200, 3200, '1 position, T 3.9', '6.6K positions'], ['copenhagen', 'minimax', 1000, 3600, '11 positions', '2.8M positions']]) {
             await evaluate(`document.querySelector('#ng-size input[value="' + RULESETS['${rules}'].board_size + '"]').click()`);
             await chooseRules(rules);
             await choosePlayer('defender', type);
             const at = () => evaluate('document.getElementById("ng-defender-elo").value');
             await setRange('ng-defender-elo', 1000);
-            check(await at() === String(lowest), `${type} under ${rules} starts at ${lowest} Elo`);
+            check(await at() === String(lowest) && await menuStrength('defender') === `Elo: ${lowest} Search: ${first}`, `${type} under ${rules} starts at ${lowest} Elo, ${first}`);
             await setRange('ng-defender-elo', 4000);
-            check(await at() === String(highest) && await menuStrength('defender') === `Elo ${highest} ${last}`, `and goes up to ${highest} Elo, ${last}`);
+            check(await at() === String(highest) && await menuStrength('defender') === `Elo: ${highest} Search: ${last}`, `and goes up to ${highest} Elo, ${last}`);
         }
+        check(await evaluate('document.querySelector("#ng-defender-strength .range-ends").innerText.replace(/\\s+/g, " ")') === '1000 3600', 'the slider goes up to the strongest AI of the board');
         await screenshot('start_menu_elo.png');
-        await setRange('ng-defender-elo', 2000);
+        await setRange('ng-defender-elo', 1500);
         await choosePlayer('defender', 'human');
         await chooseSize(7);
         await chooseRules('brandubh_2');
@@ -496,9 +505,9 @@ async function main() {
         await out(otherHead('defender'));
         await clickOn(otherHead('defender'));
         await away();
-        check(await evaluate('app.players.defender.type') === 'mcts' && await shown('defender') === 'Defender: Machine MCTS i Elo 1400' && !(await isOut(otherHead('defender'))),
+        check(await evaluate('app.players.defender.type') === 'mcts' && await shown('defender') === 'Defender: Machine MCTS i Elo: 1400' && !(await isOut(otherHead('defender'))),
             'a click on the machine head changes the player, and it slides in');
-        await setRange('game-attacker-elo', 2600);  // 11,000 simulations: time to see it think
+        await setRange('game-attacker-elo', 2000);  // 14,000 simulations: time to see it think
         await clickOn(head('attacker'));
         await out(otherHead('attacker'));
         await clickOn(otherHead('attacker'));
@@ -523,7 +532,7 @@ async function main() {
         check(await isOut(slider), 'it stays out while the slider is moved, also when the mouse leaves it');
         await mouse('mouseReleased', sx - 300, sy - 100, 0);
         await away();
-        check(!(await isOut(slider)) && await evaluate('app.players.attacker.elo') === 1400 && (await shown('attacker')).endsWith('Elo 1400'), 'then the box shows the new Elo');
+        check(!(await isOut(slider)) && await evaluate('app.players.attacker.elo') === 1000 && (await shown('attacker')).endsWith('Elo: 1000'), 'then the box shows the new Elo');
         // Brandubh 2 has no Minimax, so there is nothing to change MCTS to
         await clickOn(aiBox('attacker'));
         await sleep(500);
@@ -544,8 +553,8 @@ async function main() {
         await key('ArrowLeft', 37);
         check(await evaluate('app.players.attacker.type') === 'human' && await isOut(otherHead('attacker')), 'and back, with the other head out while the focus is there');
         await evaluate('document.activeElement.blur()');
-        await setRange('game-attacker-elo', 2000);
-        await setRange('game-defender-elo', 2000);
+        await setRange('game-attacker-elo', 1500);
+        await setRange('game-defender-elo', 1500);
         await idle();
         await click('#restart-btn');
 
@@ -626,13 +635,13 @@ async function main() {
             await chooseRules(rules);
             await choosePlayer('attacker', 'minimax');
             await choosePlayer('defender', 'minimax');
-            await setRange('ng-attacker-elo', 2400);
-            await setRange('ng-defender-elo', 1000);
+            await setRange('ng-attacker-elo', 2000);
+            await setRange('ng-defender-elo', 1100);
             await screenshot(`minimax_menu_${size}.png`);
             await click('#ng-start');
             await waitFor(`app.rules.name === "${rules}" && app.modelState === "ready"`, `the ${rules} game`, 60000);
-            check(await evaluate('document.getElementById("game-attacker-elo-value").textContent') === '2400' &&
-                await evaluate('document.getElementById("game-defender-elo-value").textContent') === '1000', 'the boxes next to the board show its Elo');
+            check(await evaluate('document.getElementById("game-attacker-elo-value").textContent') === '2000' &&
+                await evaluate('document.getElementById("game-defender-elo-value").textContent') === '1100', 'the boxes next to the board show its Elo');
             await waitFor('app.game.moveCount >= 8 && !app.animating || app.game.gameOver', '8 Minimax moves', 60000);
             check(await evaluate('app.history.every((entry, i) => entry.game.isLegalMove(i + 1 < app.history.length ? app.history[i + 1].lastMove : app.lastMove))'),
                 `Minimax plays both sides of ${rules} with legal moves`);
@@ -641,7 +650,7 @@ async function main() {
             await idle();
             if (await evaluate('app.game.gameOver')) await click('#undo-btn');
             if (!(await evaluate('app.analysis.suggestions.on'))) await click('#game-suggestions-on');
-            await waitFor('/visits$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation');
+            await waitFor('/^\\d+ positions?$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation');
             console.log(`     evaluation: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
             check((await minimaxWorkers()) === 'attacker,defender', 'each player has its own worker');
             // Minimax for the eval bar and the suggestions, chosen behind the cogwheels below the board
@@ -693,7 +702,7 @@ async function main() {
                 await evaluate('window.asked = []; window.usualRun = runMinimax; runMinimax = (user, settings) => { asked.push([user, settings.temperature, settings.bestMoves].join(":")); return usualRun(user, settings); }; null');
                 const same = await movesAt(0), varied = await movesAt(1);
                 check(same === 1 && varied > 1, `it always starts with the same move at temperature 0, and with ${varied} different ones in 12 tries at 1`);
-                await setRange('minimax-temperature-slider', 0.25);
+                await setTemperature('minimax', 0.25);
                 check(await evaluate('document.getElementById("minimax-temperature-value").textContent') === '0.25' && await evaluate('app.temperature.mcts') === 0.6 &&
                     await evaluate('JSON.parse(localStorage.getItem(PREFS_KEY)).temperature.minimax') === 0.25, 'its slider in the engine settings changes it, not that of MCTS, and it is remembered');
                 const side = await evaluate('currentSide()'), movesBefore = await evaluate('app.game.moveCount');
@@ -704,10 +713,10 @@ async function main() {
                 await waitFor(`app.game.moveCount === ${movesBefore} && app.suggested && !Object.values(minimax).some(search => search.busy)`, 'the position before');
                 check(await evaluate('[...new Set(asked)].sort().join()') === `${side}:0.25:,eval::1,suggestions::3`, 'the player uses it, the eval bar and the suggestions search without');
                 await evaluate('runMinimax = usualRun; null');
-                await setRange('minimax-temperature-slider', 0.6);
+                await setTemperature('minimax', 0.6);
             }
             for (const key of ['eval', 'suggestions']) await click(`input[name="game-${key}-ai"][value="mcts"]`);
-            await waitFor('/visits$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
+            await waitFor('/^\\d+ positions$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
             check(mctsArrows, 'and back to MCTS');
         }
         await click('#game-suggestions-on');
@@ -780,7 +789,7 @@ async function main() {
             check(!(await hidden('ng-warning')), `the menu warns that MCTS was not trained with ${rules}`);
             if (await switches() === 'true,false') await click('#ng-suggestions-on');
             await click('#ng-start');
-            await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ visits$/.test(document.getElementById("eval-detail").textContent) &&
+            await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ positions$/.test(document.getElementById("eval-detail").textContent) &&
                 document.querySelectorAll(".policy-overlay").length > 0`, `the eval bar and the suggestions under ${rules}`, 60000);
             check(await evaluate('app.analysis.eval.on && app.analysis.suggestions.on'), `with both switches on, MCTS evaluates ${rules} and suggests moves`);
         }
@@ -797,19 +806,19 @@ async function main() {
         // The settings of the menu are those of the game, and are remembered; one search serves both, with
         // the simulations of the stronger one
         await click('#ng-suggestions-on');
-        await chooseAnalysis('ng', 'eval', 'mcts', 3000);
-        await chooseAnalysis('ng', 'suggestions', 'mcts', 3200);
+        await chooseAnalysis('ng', 'eval', 'mcts', 2500);
+        await chooseAnalysis('ng', 'suggestions', 'mcts', 2600);
         await evaluate('client.search = function (game, params, onProgress) { window.asked = params.sims; return SearchClient.prototype.search.call(this, game, params, onProgress); }; null');
         await click('#ng-start');
-        check(await analysisShown('game', 'eval') === 'mcts Elo 3000 29 simulations' && await analysisShown('game', 'suggestions') === 'mcts Elo 3200 64 simulations', 'the game gets the settings of the menu');
+        check(await analysisShown('game', 'eval') === 'mcts Elo: 2500 Search: 37 positions' && await analysisShown('game', 'suggestions') === 'mcts Elo: 2600 Search: 69 positions', 'the game gets the settings of the menu');
         // There can be more visits than asked for: the last search was of the same position
-        await waitFor(`${visits} >= 64 && app.suggested`, 'the search for both');
-        check(await evaluate('app.analysisJobs.length') === 2 && await evaluate('asked') === 64, 'one search with 64 simulations serves both, next to the call for the outlook');
+        await waitFor(`${visits} >= 69 && app.suggested`, 'the search for both');
+        check(await evaluate('app.analysisJobs.length') === 2 && await evaluate('asked') === 69, 'one search with 69 simulations serves both, next to the call for the outlook');
         await evaluate('delete client.search');
-        check(await evaluate('(() => { const { eval: e, suggestions: s } = JSON.parse(localStorage.getItem(PREFS_KEY)).analysis; return e.on && s.on && e.type === "mcts" && e.eloBySize[11] === 3000 && s.eloBySize[11] === 3200 && e.eloBySize[7] === 2400; })()'),
+        check(await evaluate('(() => { const { eval: e, suggestions: s } = JSON.parse(localStorage.getItem(PREFS_KEY)).analysis; return e.on && s.on && e.type === "mcts" && e.eloBySize[11] === 2500 && s.eloBySize[11] === 2600 && e.eloBySize[7] === 1950; })()'),
             'they are remembered for each board size');
         await click('#menu-btn');
-        for (const key of ['eval', 'suggestions']) await chooseAnalysis('ng', key, 'mcts', 3600);
+        for (const key of ['eval', 'suggestions']) await chooseAnalysis('ng', key, 'mcts', 2800);
         await click('#ng-suggestions-on');
         await click('#ng-start');
 
@@ -837,16 +846,16 @@ async function main() {
         // The players are chosen in the menu too: a human attacker against the network
         await choosePlayer('defender', 'mcts');
         check(!(await hidden('ng-defender-strength')) && await hidden('ng-attacker-strength'), 'the menu shows the strength of an AI player');
-        await setRange('ng-defender-elo', 2800);  // 13 simulations
+        await setRange('ng-defender-elo', 2300);  // 11 simulations
         await click('#ng-start');
         await waitFor('app.rules.name === "copenhagen" && app.modelState === "ready"', 'the Copenhagen model', 60000);
         check(await evaluate('[...document.querySelectorAll("#board-ranks span")].map(s => s.textContent).join()') === '11,10,9,8,7,6,5,4,3,2,1' &&
             await evaluate('[...document.querySelectorAll("#board-files span")].map(s => s.textContent).join()') === 'a,b,c,d,e,f,g,h,i,j,k',
             'the 11x11 board shows coordinates 11..1 and a..k');
-        check(await evaluate('app.players.defender.type') === 'mcts' && await evaluate('app.players.defender.elo') === 2800 &&
+        check(await evaluate('app.players.defender.type') === 'mcts' && await evaluate('app.players.defender.elo') === 2300 &&
             await evaluate('chosenPlayer("game-defender")') === 'mcts' &&
-            await evaluate('document.getElementById("game-defender-elo").value') === '2800' &&
-            await evaluate('document.querySelector("#game-defender-strength .slider .count").textContent') === '13 simulations',
+            await evaluate('document.getElementById("game-defender-elo").value') === '2300' &&
+            await evaluate('document.querySelector("#game-defender-strength .slider .count").textContent') === 'Search: 11 positions',
             'the game gets the players of the menu, and the buttons next to the board show them');
         check(await hidden('model-warning') && (await evaluate('app.model.name')).startsWith('v2_9') && await evaluate('app.model.desc.iteration') === 3800, 'Copenhagen has the v2_9 network, and no warning about its rules');
         check(await count('#board td.corner') === 4 && await count('#board td.throne') === 1, 'Copenhagen has corners and a throne');
@@ -879,12 +888,12 @@ async function main() {
         await click('#undo-btn');
         await idle();
         check(await evaluate('app.game.moveCount') === 0, 'undo returns to the human attacker\'s turn');
-        await setRange('game-attacker-elo', 2200);  // 1 simulation
-        await setRange('game-defender-elo', 3000);  // 29 simulations
+        await setRange('game-attacker-elo', 1900);  // 1 simulation
+        await setRange('game-defender-elo', 2500);  // 37 simulations
         await choosePlayer('attacker', 'mcts', 'game');
         await choosePlayer('defender', 'mcts', 'game');
         await waitFor('app.game.moveCount >= 6 || app.game.gameOver', '6 AI moves', 120000);
-        check(true, `AI against AI plays with 1 and 29 simulations (${(await evaluate('app.msPerCall')).toFixed(2)} ms per network call)`);
+        check(true, `AI against AI plays with 1 and 37 simulations (${(await evaluate('app.msPerCall')).toFixed(2)} ms per network call)`);
         // An AI makes exactly its own simulations: none are left to it by its opponent or by the eval bar
         const used = async (moves) => {
             await evaluate(`window.used = []; client.usualSearch = client.usualSearch || client.search;
@@ -900,14 +909,34 @@ async function main() {
             return evaluate('[...new Set(used)].sort().join()');
         };
         await click('#restart-btn');
-        check(await used(6) === '1:1,29:29', 'in a game between them, MCTS with 1 simulation really makes 1, and with 29 makes 29');
+        check(await used(6) === '1:1,37:37', 'in a game between them, MCTS with 1 simulation really makes 1, and with 37 makes 37');
         await choosePlayer('attacker', 'human', 'game');
-        await setRange('game-defender-elo', 2400);  // 3 simulations
+        await setRange('game-defender-elo', 2100);  // 3 simulations
         await click('#restart-btn');
         await evaluate('window.analysed = null');
-        await waitFor('!isAITurn() && !app.animating && window.analysed && analysed.visits >= 300', 'the analysis of the eval bar', 60000);
+        await waitFor('!isAITurn() && !app.animating && window.analysed && analysed.visits >= 250', 'the analysis of the eval bar', 60000);
         await evaluate('used.length = 0; playMove(analysed.children.reduce((x, y) => (y.visits > x.visits ? y : x)).move)');
         check(await used(1) === '3:3', 'and after a move the eval bar has searched deeply, MCTS with 3 simulations makes 3');
+        // The weakest levels: also 1 simulation, but with a high temperature, whatever the setting is
+        await choosePlayer('defender', 'human', 'game');
+        await setTemperature('mcts', 0);
+        const firstMoves = async (elo) => {
+            const moves = new Set();
+            await setRange('game-attacker-elo', elo);
+            await choosePlayer('attacker', 'mcts', 'game');
+            for (let i = 0; i < 6; i++) {
+                await click('#restart-btn');
+                await waitFor('app.game.moveCount === 1 && !app.animating', 'the first move of MCTS');
+                moves.add(await evaluate('app.lastMove'));
+            }
+            await choosePlayer('attacker', 'human', 'game');
+            return moves.size;
+        };
+        const usual = await firstMoves(1900), weak = await firstMoves(1200);
+        check(usual === 1 && weak >= 3, `at temperature 0, MCTS with 1900 Elo always starts with the same move, with 1200 Elo it plays ${weak} different ones in 6 tries`);
+        await setTemperature('mcts', 0.6);
+        await setRange('game-attacker-elo', 1900);
+        await choosePlayer('defender', 'mcts', 'game');
         await choosePlayer('attacker', 'mcts', 'game');
         await click('#menu-btn');
         await idle();
@@ -923,15 +952,50 @@ async function main() {
         await idle();
         await click('#settings-btn');
         check(await evaluate('app.searchParams.discount') === 0.995, 'the search settings come from the model description');
+        // The temperature: small steps up to 1, a line there, and large steps above it
+        const temperatures = [];
+        for (const step of [0, 1, 19, 20, 21, 22, 27, 28]) { await setRange('mcts-temperature-slider', step); temperatures.push(await evaluate('app.temperature.mcts + ":" + document.getElementById("mcts-temperature-value").textContent')); }
+        check(temperatures.join() === '0:0.00,0.05:0.05,0.95:0.95,1:1.00,1.5:1.50,2:2.00,7:7.00,10:10.00', 'the temperature goes in small steps up to 1, and in large ones up to 10');
+        await setTemperature('mcts', 1);
+        check(await evaluate(`(() => { const slider = document.getElementById('mcts-temperature-slider'), box = slider.parentElement, r = box.getBoundingClientRect(), thumb = slider.getBoundingClientRect().height;
+            const line = parseFloat(getComputedStyle(box, '::before').left), label = box.querySelector('.range-ends span:nth-child(2)').getBoundingClientRect();
+            const thumbMiddle = thumb / 2 + slider.value / slider.max * (r.width - thumb);
+            return Math.abs(line - thumbMiddle) < 1 && Math.abs(label.left + label.width / 2 - r.left - line) < 1; })()`), 'the line and the label of 1 are where the thumb is at 1');
+        await setTemperature('mcts', 0.6);
+        // A low Elo fixes the temperature of MCTS: the slider shows it, grey, and cannot be moved
+        const fixedState = () => evaluate('[document.getElementById("mcts-temperature-slider").disabled, document.getElementById("mcts-temperature-value").textContent, document.getElementById("temperature-fixed").classList.contains("hidden") ? "" : document.getElementById("temperature-fixed").textContent.split(":")[0]].join("|")');
+        check(await fixedState() === 'false|0.60|', 'without a machine, the slider can be moved');
+        await setRange('game-defender-elo', 1300);
+        await choosePlayer('defender', 'mcts', 'game');
+        check(await fixedState() === 'true|2.5|The low Elo of the defenders fixes the temperature' && await evaluate('document.getElementById("minimax-temperature-slider").disabled') === false && await evaluate('app.temperature.mcts') === 0.6,
+            'with MCTS at 1300 Elo it is fixed at 2.5, but not that of Minimax');
+        await screenshot('temperature_fixed.png');
+        const [fixedX, fixedY] = await evaluate('(() => { const r = document.getElementById("mcts-temperature-slider").getBoundingClientRect(); return [r.left + r.width * 0.3, r.top + r.height / 2]; })()');
+        await mouse('mousePressed', fixedX, fixedY, 1);
+        await mouse('mouseReleased', fixedX, fixedY, 0);
+        check(await fixedState() === 'true|2.5|The low Elo of the defenders fixes the temperature' && await evaluate('app.temperature.mcts') === 0.6, 'a click on it changes nothing');
+        await choosePlayer('attacker', 'mcts', 'game');
+        await setRange('game-attacker-elo', 1900);
+        check(await fixedState() === 'false|0.60|The low Elo of the defenders fixes the temperature', 'with a stronger MCTS on the other side it can be moved, for that side');
+        await setRange('game-attacker-elo', 1200);
+        check(await fixedState() === 'true|3.9 and 2.5|The low Elo of the attackers and defenders fixes the temperature', 'two weak ones each have their own');
+        await setRange('game-attacker-elo', 1900);
+        await setRange('game-defender-elo', 1900);
+        check(await fixedState() === 'false|0.60|', 'and with higher Elos it can be moved again');
+        await choosePlayer('attacker', 'human', 'game');
+        await choosePlayer('defender', 'human', 'game');
+        await idle();
         const mctsSettings = () => evaluate('["mcts-temperature", "cpuct", "fpu-reduction", "discount"].map(id => document.getElementById(id + "-value").textContent).join() + " " + [app.temperature.mcts, app.searchParams.cPuct, app.searchParams.fpuReduction, app.searchParams.discount].join()');
         const defaults = await mctsSettings();
-        for (const [id, value] of [['mcts-temperature', 0.2], ['cpuct', 3], ['fpu-reduction', 0.5], ['discount', 0.95], ['minimax-temperature', 0.3]]) await setRange(`${id}-slider`, value);
+        for (const [id, value] of [['cpuct', 3], ['fpu-reduction', 0.5], ['discount', 0.95]]) await setRange(`${id}-slider`, value);
+        await setTemperature('mcts', 0.2);
+        await setTemperature('minimax', 0.3);
         check(await mctsSettings() === '0.20,3.00,0.50,0.950 0.2,3,0.5,0.95', 'the sliders change the settings of MCTS');
         await click('#reset-search');
         check(await evaluate('document.getElementById("reset-search").textContent') === 'Reset to defaults' && defaults === '0.60,1.50,-0.25,0.995 0.6,1.5,-0.25,0.995' && await mctsSettings() === defaults &&
             await evaluate('JSON.parse(localStorage.getItem(PREFS_KEY)).temperature.mcts') === 0.6 && await evaluate('app.temperature.minimax') === 0.3,
             '"Reset to defaults" brings back the temperature of 0.6 and the search settings of the network, for MCTS only');
-        await setRange('minimax-temperature-slider', 0.6);
+        await setTemperature('minimax', 0.6);
         check(await evaluate('[...document.querySelectorAll("#settingsText .panel-subtitle")].map(t => t.textContent).join()') === 'Minimax,MCTS', 'the engine settings have a part for Minimax and one for MCTS');
         await screenshot('engine_settings.png');
         await click('[data-close="settingsText"]');
@@ -997,7 +1061,13 @@ async function main() {
             check(await fits() && await inScreen('#attacker-side') && await inScreen('#buttons-container'), 'a tap on that lets a machine play, and everything still fits');
             await tap('#game-attacker-strength label');
             await out('#game-attacker-strength .slider');
-            check(await inScreen('#game-attacker-strength .slider') && await inScreen('#game-attacker-strength .slider .count') && await fits(), 'a tap on the Elo brings the slider out, with the number of simulations');
+            check(await inScreen('#game-attacker-strength .slider') && await inScreen('#game-attacker-strength .slider .count') && await fits(), 'a tap on the Elo brings the slider out, with the number of positions');
+            if (width >= 360) {
+                const lines = [];
+                for (const elo of [1200, 1900, 3200]) { await setRange('game-attacker-elo', elo); lines.push(await evaluate('Math.round(document.querySelector("#game-attacker-strength .slider .count").getBoundingClientRect().height)')); }
+                check(new Set(lines).size === 1, 'the count stays on one line there');
+                await setRange('game-attacker-elo', 1500);
+            }
             await tap(`${aiBox('attacker')} .info-icon`);
             check(await inScreen('#game-attacker-mcts-info') && !(await evaluate('document.querySelector("#game-attacker-strength").matches(".open")')), 'a tap on the "i" explains MCTS on the screen, and lets the slider in');
             await screenshot(`phone_player_${width}.png`);

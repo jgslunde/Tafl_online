@@ -1178,7 +1178,7 @@ button.ruleset-title {
 .menu-grid {
     position: relative;
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: repeat(2, minmax(0, 1fr));  /* always equal, whatever is in them */
     column-gap: 2.5vh;
     align-items: start;
 }
@@ -1294,13 +1294,23 @@ button.ruleset-title {
     margin-bottom: 3px;
 }
 
-/* The number of simulations or positions: next to the Elo, or above the slider for the players next to the board */
+/* In the menu and the pop-ups */
+:is(.menu-grid, .popup) .elo {
+    font-size: 2vh;
+}
+
+/* The number of positions: next to the Elo in the pop-ups, below it in the menu, and above the slider for the
+   players next to the board */
 .count {
     color: #999;
 }
 
 :is(.menu-grid, .popup) .slider .count {
     display: none;
+}
+
+.menu-grid > div:not(.analysis) .count {
+    flex-basis: 100%;
 }
 
 .difficulty input {
@@ -1310,8 +1320,12 @@ button.ruleset-title {
 /* The Elo slider: its track is blue up to the thumb and light after it, and dark at the ends the thumb
    cannot reach. --lowest, --highest and --at are fractions of the way of the thumb (updatePlayerChoice
    in script.js), which leaves half a thumb at both ends of the track. */
-.elo {
+.track,
+.temperature {
     --thumb: 1.8vh;
+}
+
+.track {
     --way: (100% - var(--thumb));
     --low: calc(min(var(--lowest) * 100vw, var(--thumb) / 2) + var(--lowest) * var(--way));
     --high: calc(100% - min((1 - var(--highest)) * 100vw, var(--thumb) / 2) - (1 - var(--highest)) * var(--way));
@@ -1324,19 +1338,19 @@ button.ruleset-title {
     cursor: pointer;
 }
 
-.elo::-webkit-slider-runnable-track {
+.track::-webkit-slider-runnable-track {
     height: calc(var(--thumb) * 0.4);
     border-radius: var(--thumb);
     background: var(--track);
 }
 
-.elo::-moz-range-track {
+.track::-moz-range-track {
     height: calc(var(--thumb) * 0.4);
     border-radius: var(--thumb);
     background: var(--track);
 }
 
-.elo::-webkit-slider-thumb {
+.track::-webkit-slider-thumb {
     appearance: none;
     width: var(--thumb);
     height: var(--thumb);
@@ -1345,7 +1359,7 @@ button.ruleset-title {
     background: #8fb0e0;
 }
 
-.elo::-moz-range-thumb {
+.track::-moz-range-thumb {
     width: var(--thumb);
     height: var(--thumb);
     border: none;
@@ -1358,6 +1372,62 @@ button.ruleset-title {
     justify-content: space-between;
     font-size: 1.4vh;
     margin-top: 2px;
+}
+
+/* A temperature slider, with a line at 1 and another colour above it. --at and --divider are fractions of
+   the way of the thumb (updateSearchControls in script.js). */
+.temperature {
+    --line: calc(var(--thumb) / 2 + var(--divider) * (100% - var(--thumb)));
+    position: relative;
+    margin-top: 0.8vh;
+
+    &::before {
+        content: '';
+        position: absolute;
+        top: -0.3vh;
+        left: var(--line);
+        width: 2px;
+        height: calc(var(--thumb) + 0.6vh);
+        background-color: white;
+        transform: translateX(-50%);
+    }
+
+    .track {
+        --track: linear-gradient(to right, #5b8fd9 var(--middle), #ddd var(--middle) var(--line), #d9a05b var(--line));
+        display: block;
+        position: relative;  /* over the line */
+        width: 100%;
+        margin: 0;
+    }
+
+    /* The Elo has fixed the temperature */
+    .track:disabled {
+        --track: #343b45;
+        cursor: not-allowed;
+    }
+
+    .track:disabled::-webkit-slider-thumb {
+        background: #5a6472;
+    }
+
+    .track:disabled::-moz-range-thumb {
+        background: #5a6472;
+    }
+
+    .range-ends span:nth-child(2) {
+        position: absolute;
+        left: var(--line);
+        transform: translateX(-50%);
+    }
+}
+
+.temperature:has(:disabled),
+.field:has(+ .temperature :disabled) {
+    color: #777;
+}
+
+.panel input[type="range"] {
+    accent-color: #5b8fd9;
 }
 
 .hidden {
@@ -1620,7 +1690,7 @@ button.ruleset-title {
     }
 
     #eval-detail {
-        min-width: 11ch;
+        min-width: 14ch;
         min-height: 0;
         margin: 0;
         font-size: 10px;
@@ -1725,8 +1795,24 @@ button.ruleset-title {
         grid-template-columns: 1fr;
     }
 
-    .elo {
+    .track,
+    .temperature {
         --thumb: 18px;
+    }
+
+    :is(.menu-grid, .popup) .elo {
+        font-size: 14px;
+    }
+
+    /* The longest count fits on one line, so nothing moves with the slider */
+    .menu-grid > div:not(.analysis) .count,
+    #player-names .slider .count {
+        font-size: 10px;
+        letter-spacing: -0.3px;
+    }
+
+    .menu-grid > div:not(.analysis) .count {
+        white-space: nowrap;
     }
 
     .difficulty label,
@@ -1822,12 +1908,6 @@ button.ruleset-title {
 
     #menuText.over-game .panel-content {
         padding-top: 38px;
-    }
-
-    /* For the players of the menu, the count is always below the Elo: next to it there is no room for a
-       long one, and the slider would move when it gets longer */
-    .menu-grid > div:not(.analysis) .count {
-        flex-basis: 100%;
     }
 
     #rulesScreen .panel-content {

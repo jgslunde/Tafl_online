@@ -167,22 +167,43 @@ const RULESET_INFO = {
         ],
     },
 };
+// The Elo that the players start with: an average member of aagenielsen.dk
+const PLAYER_ELO = 1500;
 // The Elo that the eval bar and the suggestions start with on each board size: about a second of MCTS
-const ANALYSIS_ELO = { 7: 2400, 9: 2800, 11: 3600 };
+const ANALYSIS_ELO = { 7: 1950, 9: 2500, 11: 2800 };
 // Endless analysis stops here: the search tree grows with every simulation
 const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
 const MAX_ANALYSIS_POSITIONS = 2e7;  // for Minimax
 // The rule set of each board size that Minimax has a network for. It is offered for these only:
 // without its network it plays much weaker.
 const MINIMAX_RULESETS = { 7: 'brandubh_2_5w', 9: 'sami_tablut', 11: 'copenhagen' };
-// The strength of an AI that searches N simulations (MCTS) or positions (Minimax) per move, on each board
-// size: Elo = a + b · log10(N). It is a fit, with typical errors of 19, 41 and 56 Elo for Minimax and of
-// 36, 53 and 111 Elo for MCTS (7x7, 9x9 and 11x11). Below a, less than one simulation would be needed;
-// above `highest`, a move would take much more than a minute on a desktop computer.
-const ELO_FIT = {
-    minimax: { 7: { a: 548, b: 519 }, 9: { a: -349, b: 927 }, 11: { a: -439, b: 1055 } },
-    mcts: { 7: { a: 1378, b: 301, highest: 3000 }, 9: { a: 1712, b: 385, highest: 3400 }, 11: { a: 2168, b: 571 } },
+// The strength of an AI that searches N positions (Minimax) or simulations (MCTS) per move, on each board size:
+//     Elo = peak - gap / (1 + (N / middle) ^ power)
+// The scale is that of the players of aagenielsen.dk, where about 1500 is average. The numbers are from
+// RATINGS.md in the repository of Minimax. They hold for the default networks, and for a temperature that
+// falls from 1 to 0.5 or stays at 0.6. The Elo sliders go in steps of `step` from `lowest` to `highest`: below, the
+// formula has not been tested; above, a move would take MCTS about a minute or more on a desktop computer,
+// and Minimax gets hardly any stronger.
+// `weak` are the ratings of MCTS with 1 simulation and each of the WEAK_TEMPERATURES at the start of the
+// game, which fall to one half over the first `falling` moves. This is how it plays below weak[0].
+const RATINGS = {
+    7: {
+        step: 50, peak: 2086.7, falling: 20,
+        minimax: { gap: 2161.7, middle: 8.489, power: 0.4167, lowest: 1050, highest: 2050 },
+        mcts: { gap: 857.5, middle: 37.22, power: 0.3677, lowest: 1000, highest: 2050, weak: [1371, 1245, 1110, 975] },
+    },
+    9: {
+        step: 100, peak: 3818.6, falling: 30,
+        minimax: { gap: 5404.7, middle: 26.11, power: 0.2140, lowest: 1000, highest: 3500 },
+        mcts: { gap: 3078.5, middle: 175.9, power: 0.1694, lowest: 1000, highest: 2900, weak: [1583, 1212, 1008, 805] },
+    },
+    11: {
+        step: 100, peak: 3721.8, falling: 40,
+        minimax: { gap: 3567.0, middle: 271.6, power: 0.3624, lowest: 1000, highest: 3600 },
+        mcts: { gap: 2714.0, middle: 15.83, power: 0.2377, lowest: 1200, highest: 3200, weak: [1895, 1532, 1367, 1225, 1172] },
+    },
 };
+const WEAK_TEMPERATURES = [1, 1.5, 2, 3, 5];
 // The arrows of the suggestions: at most this many, for moves that count at least this much of the best one
 const MAX_ARROWS = 3;
 const ARROW_SHARE = 0.1;
@@ -194,9 +215,11 @@ const LIST_COST = 2.7;
 // many arrows as with MCTS (about 2 on average).
 const SHARE_POINTS = { 7: 60, 9: 60, 11: 30 };
 const DEFAULT_TEMPERATURE = 0.6;
+// The steps of the temperature sliders: small ones up to 1, then large ones, where the AIs get much weaker
+const TEMPERATURES = [...Array.from({ length: 21 }, (_, i) => i / 20), 1.5, 2, 2.5, 3, 4, 5, 7, 10];
 const SLIDE_MS = 400;
 const FADE_MS = 300;
-const PREFS_KEY = 'tafl-prefs-v2';
+const PREFS_KEY = 'tafl-prefs-v3';
 
 const $ = (id) => document.getElementById(id);
 const boardWrap = $('board-wrap');
@@ -220,8 +243,8 @@ const app = {
     msPerCall: null,
     searchParams: modelSearchSettings(null),
     players: {
-        attacker: { type: 'human', elo: 2000 },
-        defender: { type: 'human', elo: 2000 },
+        attacker: { type: 'human', elo: PLAYER_ELO },
+        defender: { type: 'human', elo: PLAYER_ELO },
     },
     // The eval bar and the move suggestions, and the AI that works for them. A continuous analysis goes on
     // after it has reached its Elo, until the position changes
@@ -229,7 +252,7 @@ const app = {
         eval: { on: true, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
         suggestions: { on: false, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
     },
-    // How varied the players are, from 0 (always the best move) to 1
+    // How varied the players are, from 0 (always the best move) on (one of the TEMPERATURES)
     temperature: { minimax: DEFAULT_TEMPERATURE, mcts: DEFAULT_TEMPERATURE },
     started: false,       // a game has been started from the menu (before, the board is only a backdrop)
     paused: true,         // the menu is open: no AI moves and no analysis
@@ -253,12 +276,24 @@ try {
  * for the suggestions, which need a list of moves, Minimax needs more.
  */
 function searchCount(type, size, elo, forSuggestions = false) {
-    const { a, b } = ELO_FIT[type][size];
-    const n = 10 ** ((elo - a) / b) * (forSuggestions && type === 'minimax' ? LIST_COST : 1);
+    if (type === 'mcts' && elo < RATINGS[size].mcts.weak[0]) return 1;
+    const { gap, middle, power } = RATINGS[size][type];
+    const n = middle * (gap / (RATINGS[size].peak - elo) - 1) ** (1 / power) * (forSuggestions && type === 'minimax' ? LIST_COST : 1);
     return n < 10 ? Math.max(1, Math.round(n)) : Number(n.toPrecision(2));
 }
 
-/** A number of simulations, positions or visits in words, such as "16K positions". */
+/** The temperature at the start of the game that makes MCTS with 1 simulation as weak as this Elo, or null if more simulations do. */
+function weakTemperature(size, elo) {
+    const ratings = RATINGS[size].mcts.weak;
+    if (elo >= ratings[0]) return null;
+    elo = Math.max(elo, ratings[ratings.length - 1]);
+    // Between the two ratings around this Elo, in proportion
+    const i = ratings.findIndex(rating => rating <= elo);
+    const share = (ratings[i - 1] - elo) / (ratings[i - 1] - ratings[i]);
+    return WEAK_TEMPERATURES[i - 1] + share * (WEAK_TEMPERATURES[i] - WEAK_TEMPERATURES[i - 1]);
+}
+
+/** A number of positions or moves in words, such as "16K positions". The page also calls the simulations of MCTS positions. */
 const countText = (n, unit) => `${n.toLocaleString('en', { notation: 'compact' })} ${unit}${n === 1 ? '' : 's'}`;
 
 // ----------------------------------------------------------------------------------------------
@@ -485,6 +520,7 @@ function newGame(rules, model) {
     // An AI or an Elo that is not possible under these rules has been replaced (updatePlayerChoice)
     for (const side of SIDES) readPlayer(`game-${side}`, app.players[side]);
     for (const key of ANALYSES) readAnalysis(`game-${key}`, app.analysis[key], app.rules);
+    updateSearchControls();
     updateHelp();
     // A model that failed to load gets another try with every new game
     if (model !== app.model || app.modelState === 'error') selectModel(model);
@@ -568,7 +604,9 @@ async function runAI(token) {
         if (result && (result.cancelled || result.stopped)) return;
         if (result) {
             showSearchStats(result.stats);
-            move = chooseMove(result.stats.children, app.temperature.mcts);
+            const weak = weakTemperature(app.size, config.elo);
+            const falling = Math.min(1, app.game.moveCount / RATINGS[app.size].falling);  // from 0 to 1
+            move = chooseMove(result.stats.children, weak === null ? app.temperature.mcts : weak * (1 - 0.5 * falling));
         }
     }
     if (token !== app.token) return;
@@ -968,7 +1006,7 @@ function refreshAnalysis() {
 function showSearchStats(stats, suffix = '') {
     const { eval: evalBar, suggestions } = app.analysis;
     if (evalBar.on && evalBar.type === 'mcts') {
-        setEval(toAttackerView(stats.value), `${stats.visits} ${stats.visits === 1 ? 'visit' : 'visits'}${suffix}`);
+        setEval(toAttackerView(stats.value), `${stats.visits} ${stats.visits === 1 ? 'position' : 'positions'}${suffix}`);
     }
     if (suggestions.on && suggestions.type === 'mcts') {
         // With 1 simulation no child has been visited yet; show the network priors, as chooseMove does
@@ -1359,12 +1397,11 @@ function showPlayer(prefix, player, rules) {
     const button = playerRadio(prefix, 'player', player.type === 'human' ? 'human' : 'machine');
     if (button) button.checked = true;
     if (player.type !== 'human') playerRadio(prefix, 'ai', player.type).checked = true;
-    $(`${prefix}-elo`).value = player.elo;
-    updatePlayerChoice(prefix, rules);
+    updatePlayerChoice(prefix, rules, player.elo);
 }
 
-/** Offer the AIs that can play these rules, and show what belongs to the chosen player and its Elo. */
-function updatePlayerChoice(prefix, rules) {
+/** Offer the AIs that can play these rules, and show what belongs to the chosen player and its Elo (that of the slider, if not given). */
+function updatePlayerChoice(prefix, rules, elo = Number($(`${prefix}-elo`).value)) {
     const hasMinimax = rules.name === MINIMAX_RULESETS[rules.board_size];
     const hasModel = modelsForSize(rules.board_size).length > 0 && client !== null;
     playerRadio(prefix, 'ai', 'minimax').disabled = !hasMinimax;
@@ -1377,27 +1414,34 @@ function updatePlayerChoice(prefix, rules) {
         machine.disabled = !hasMinimax && !hasModel;
         if (machine.disabled) playerRadio(prefix, 'player', 'human').checked = true;
     }
+    // The slider goes up to the strongest AI of this board size
+    const size = rules.board_size, { step, minimax: minimaxRatings, mcts: mctsRatings } = RATINGS[size];
+    const slider = $(`${prefix}-elo`), min = Number(slider.min), max = Math.max(minimaxRatings.highest, mctsRatings.highest);
+    slider.max = max;
+    slider.step = step;
+    slider.value = elo;
+    document.querySelector(`#${prefix}-strength .range-ends span:last-child`).textContent = max;
     const type = chosenPlayer(prefix);
     $(`${prefix}-ai`).classList.toggle('hidden', type === 'human');
     $(`${prefix}-strength`).classList.toggle('hidden', type === 'human');
     if (type === 'human') return;
-    // MCTS cannot reach the ends of the slider, where it would need less than one simulation or too much time
-    const slider = $(`${prefix}-elo`);
-    const min = Number(slider.min), max = Number(slider.max), step = Number(slider.step);
-    const fit = ELO_FIT[type][rules.board_size];
-    const lowest = Math.max(min, Math.ceil(fit.a / step) * step);
-    const highest = fit.highest || max;
-    const elo = Math.min(highest, Math.max(lowest, Number(slider.value)));
-    const count = searchCount(type, rules.board_size, elo, prefix.endsWith('-suggestions'));
-    const text = countText(count, type === 'mcts' ? 'simulation' : 'position');
+    // An AI may not reach the ends of the slider. MCTS plays weaker moves with a high temperature, but the
+    // eval bar and the suggestions have no use for that: they start with 1 simulation
+    let { lowest, highest } = RATINGS[size][type];
+    if (type === 'mcts' && !machine) lowest = Math.ceil(mctsRatings.weak[0] / step) * step;
+    elo = Math.min(highest, Math.max(lowest, Number(slider.value)));
     slider.value = elo;
+    const count = searchCount(type, size, elo, prefix.endsWith('-suggestions'));
+    let text = countText(count, 'position');
+    const weak = type === 'mcts' ? weakTemperature(size, elo) : null;
+    if (weak !== null) text += `, T ${weak.toFixed(1)}`;
     // For the colours of its track (styles.css)
     for (const [name, value] of [['--lowest', lowest], ['--highest', highest], ['--at', elo]]) {
         slider.style.setProperty(name, (value - min) / (max - min));
     }
     slider.setAttribute('aria-valuetext', `Elo ${elo}, ${text} per move`);
     $(`${prefix}-elo-value`).textContent = elo;
-    for (const el of document.querySelectorAll(`#${prefix}-strength .count`)) el.textContent = text;
+    for (const el of document.querySelectorAll(`#${prefix}-strength .count`)) el.textContent = `Search: ${text}`;
 }
 
 /** Copy the buttons and the slider to a player of app.players. */
@@ -1423,10 +1467,33 @@ function readAnalysis(prefix, settings, rules) {
 
 /** Show the temperatures and the search settings of MCTS in the engine settings. */
 function updateSearchControls() {
+    // A low Elo fixes the temperature of an MCTS player. If that goes for all of them, the slider shows
+    // this temperature and cannot be moved
+    const mctsSides = SIDES.filter(side => app.players[side].type === 'mcts');
+    const fixedSides = mctsSides.filter(side => weakTemperature(app.size, app.players[side].elo) !== null);
+    const fixed = fixedSides.map(side => weakTemperature(app.size, app.players[side].elo));
+    const allFixed = fixed.length > 0 && fixed.length === mctsSides.length;
     for (const type of Object.keys(app.temperature)) {
-        $(`${type}-temperature-slider`).value = app.temperature[type];
-        $(`${type}-temperature-value`).textContent = app.temperature[type].toFixed(2);
+        const slider = $(`${type}-temperature-slider`), last = TEMPERATURES.length - 1;
+        slider.disabled = type === 'mcts' && allFixed;
+        const temperature = slider.disabled ? fixed[0] : app.temperature[type];
+        const distances = TEMPERATURES.map(t => Math.abs(t - temperature));
+        const nearest = distances.indexOf(Math.min(...distances));
+        slider.max = last;
+        slider.value = nearest;
+        // For the colours of its track and the line at 1 (styles.css)
+        slider.parentElement.style.setProperty('--at', nearest / last);
+        slider.parentElement.style.setProperty('--divider', TEMPERATURES.indexOf(1) / last);
+        const text = slider.disabled ? [...new Set(fixed.map(t => t.toFixed(1)))].join(' and ') : temperature.toFixed(2);
+        slider.setAttribute('aria-valuetext', text);
+        $(`${type}-temperature-value`).textContent = text;
     }
+    const { step, falling, mcts: { weak } } = RATINGS[app.size];
+    $('temperature-fixed').classList.toggle('hidden', fixed.length === 0);
+    $('temperature-fixed').textContent = `The low Elo of the ${fixedSides.map(side => `${side}s`).join(' and ')} fixes the temperature: ` +
+        `below ${Math.ceil(weak[0] / step) * step}, MCTS searches only 1 position, and a higher temperature makes it weaker. ` +
+        `It falls to one half over the first ${falling} moves of the game. ` +
+        (allFixed ? 'With a higher Elo you can set it here.' : 'The slider is for the other side.');
     const p = app.searchParams;
     $('cpuct-slider').value = p.cPuct;
     $('cpuct-value').textContent = p.cPuct.toFixed(2);
@@ -1646,6 +1713,7 @@ function bindEvents() {
         // In the menu the choice counts when the game starts, next to the board at once
         $(`game-${side}`).addEventListener('change', (event) => {
             readPlayer(`game-${side}`, app.players[side]);
+            updateSearchControls();
             savePrefs();
             if (event.target.type === 'radio') onPositionChanged();  // a new strength counts from the next move
         });
@@ -1731,8 +1799,8 @@ function bindEvents() {
     });
     for (const type of Object.keys(app.temperature)) {
         $(`${type}-temperature-slider`).addEventListener('input', (event) => {
-            app.temperature[type] = Number(event.target.value);
-            $(`${type}-temperature-value`).textContent = app.temperature[type].toFixed(2);
+            app.temperature[type] = TEMPERATURES[Number(event.target.value)];
+            updateSearchControls();
             savePrefs();
         });
     }
