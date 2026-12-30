@@ -213,7 +213,7 @@ async function main() {
             await setRange(`${where}-${key}-elo`, elo);
         };
         const analysisShown = (where, key) => evaluate(`chosenPlayer('${where}-${key}') + ' ' + document.querySelector('#${where}-${key}-strength label').innerText.replace(/\\s+/g, ' ').trim()`);
-        const searchCountOf = (key) => evaluate(`searchCount(app.analysis['${key}'].type, app.size, app.analysis['${key}'].eloBySize[app.size])`);
+        const searchCountOf = (key) => evaluate(`(() => { const type = analysisType(app.analysis['${key}'], app.rules); return searchCount(type, app.size, app.analysis['${key}'].elo[type][app.size]); })()`);
         const popupShown = (id) => evaluate(`getComputedStyle(document.querySelector('#${id} .popup')).display !== 'none'`);
         const visits = 'parseInt(document.getElementById("eval-detail").textContent)';  // of the eval bar's search
         const aiOffered = (type) => evaluate(`!playerRadio('ng-defender', 'ai', '${type}').disabled`);
@@ -230,6 +230,9 @@ async function main() {
         check(await menuOpen() && !(await evaluate('app.started')) && await hidden('menu-back') && await hidden('menu-close'),
             'the page opens at the main menu, with no game to go back to');
         check(await startButton() === 'Start game', 'its button says "Start game"');
+        await evaluate('applyPrefs({ analysis: { eval: { on: true, type: "mcts", eloBySize: { 11: 2600 }, continuous: false } } })');
+        check(await evaluate('app.analysis.eval.type === "minimax" && app.analysis.eval.elo.minimax[11] === 3500 && app.analysis.eval.elo.mcts[11] === 2800'),
+            'the eval bar starts with Minimax, also with preferences from before there was an Elo for each AI');
         await screenshot('start_menu.png');
         await escape();
         check(await menuOpen(), 'Escape does not close it before the first game');
@@ -316,16 +319,27 @@ async function main() {
             check(await popupShown(`ng-${key}`) && (await evaluate(`document.querySelector('#ng-${key} .popup p').textContent`)).includes(word) && await switches() === 'true,false',
                 'the cogwheel opens them, with an explanation, and does not turn the switch');
         }
-        check(!(await popupShown('ng-eval')) && await analysisShown('ng', 'suggestions') === 'mcts Elo: 1950 Search: 3.4K positions', 'only one is open; on 7x7 it starts with MCTS at 1950 Elo');
+        check(!(await popupShown('ng-eval')) && await analysisShown('ng', 'suggestions') === 'minimax Elo: 2050 Search: 390K positions', 'only one is open; on 7x7 it starts with Minimax at 2050 Elo, with the positions for a list of moves');
+        await clickOn('#ng-suggestions-ai label:nth-of-type(2)');
+        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'mcts Elo: 1950 Search: 3.4K positions', 'a click inside chooses MCTS, which has an Elo of its own, and they stay open');
         await clickOn('#ng-suggestions-ai label:nth-of-type(1)');
-        check(await popupShown('ng-suggestions') && await analysisShown('ng', 'suggestions') === 'minimax Elo: 1950 Search: 15K positions', 'a click inside chooses Minimax, with the positions for a list of moves, and they stay open');
+        check(await analysisShown('ng', 'suggestions') === 'minimax Elo: 2050 Search: 390K positions', 'and Minimax comes back with the Elo it had');
         await screenshot('start_menu_settings.png');
         await clickOn('#ng-suggestions-ai label:nth-of-type(2) .info-icon');
         check(await evaluate('document.getElementById("ng-suggestions-mcts-info").getBoundingClientRect().top >= document.getElementById("ng-suggestions-ai").getBoundingClientRect().bottom') && (await analysisShown('ng', 'suggestions')).startsWith('minimax'), 'the "i" of MCTS explains it there too, below the buttons');
         await clickOn('#ng-suggestions-ai label:nth-of-type(2)');
         await escape();
         check(!(await popupShown('ng-suggestions')) && (await analysisShown('ng', 'suggestions')).startsWith('mcts'), 'Escape closes them');
-        // Each board size has its own Elo, kept while the menu is open
+        // Each AI has its own Elo on each board size, kept while the menu is open. Where Minimax cannot play, MCTS does it
+        const evalShown = [];
+        for (const [size, rules] of [[7, 'brandubh_2_5w'], [9, 'sami_tablut'], [11, 'copenhagen'], [11, 'fetlar'], [11, 'copenhagen'], [7, 'brandubh_2_5w']]) {
+            await chooseSize(size);
+            await chooseRules(rules);
+            evalShown.push(await analysisShown('ng', 'eval'));
+        }
+        check(evalShown.join() === 'minimax Elo: 2050 Search: 140K positions,minimax Elo: 3300 Search: 930K positions,minimax Elo: 3500 Search: 490K positions,mcts Elo: 2800 Search: 260 positions,' +
+            'minimax Elo: 3500 Search: 490K positions,minimax Elo: 2050 Search: 140K positions', `the eval bar starts with Minimax on every board, and with MCTS for Fetlar only: ${evalShown.join(', ')}`);
+        await click('input[name="ng-eval-ai"][value="mcts"]');
         await setRange('ng-eval-elo', 1650);
         await chooseSize(11);
         check(await analysisShown('ng', 'eval') === 'mcts Elo: 2800 Search: 260 positions', 'on 11x11 the eval bar starts with 2800 Elo');
@@ -348,6 +362,16 @@ async function main() {
         await screenshot('start_menu_switches.png');
         await clickOn('#ng-eval-on');
         await clickOn('#ng-suggestions-on');
+        // The colors of the pieces: a switch that counts at once, and is remembered
+        const colors = () => evaluate(`(() => { const pieces = (s) => [...new Set([...document.querySelectorAll(s)].map(p => p.textContent).filter(Boolean))].sort().join('');
+            return [pieces('#board .piece'), pieces('#ng-size .piece'), app.cells.findIndex(c => c.piece.textContent) >= 0 && app.cells[app.game.board.indexOf(ATTACKER)].piece.textContent, $('ng-attacker').previousElementSibling.textContent, $('ng-defender').previousElementSibling.textContent,
+                getComputedStyle($('eval-bar-container')).backgroundColor, getComputedStyle($('eval-bar')).backgroundColor, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}').invertColors || false].join('|'); })()`);
+        check(await colors() === '⚪⚫⬜|⚪⚫⬜|⚫|Attackers (black)|Defenders (white)|rgb(38, 38, 38)|rgb(230, 230, 230)|false', 'the attackers are black and the defenders white at first');
+        await clickOn('#ng-invert');
+        check(await colors() === '⚪⚫⬛|⚪⚫⬛|⚪|Attackers (white)|Defenders (black)|rgb(230, 230, 230)|rgb(38, 38, 38)|true', '"Invert piece colors" switches them on the board, in the menu and on the eval bar');
+        await screenshot('start_menu_inverted.png');
+        await clickOn('#ng-invert');
+        check((await colors()).endsWith('|false'), 'and back');
         // The rules screen of each board size: the main rule set first, the others often as "Like ..., except"
         const chosenCard = () => evaluate('document.querySelector("#ruleset-list .chosen").dataset.ruleset');
         for (const [size, names] of [[11, 'copenhagen,fetlar,historical_lewis,historical_bell,simple_tafl'],
@@ -444,17 +468,40 @@ async function main() {
         const score = await evaluate('document.getElementById("eval-value").textContent');
         check(/^[+-]\d+\.\d+$/.test(score), `the Brandubh 2 network evaluates the position (${score})`);
 
-        // --- The network's outlook: hidden until the pointer is on the eval bar ---
+        // --- The eval bar: between the two players, with the part of each side at its end ---
+        const evalBar = () => evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect().toJSON(), bar = box('#eval-bar-container'), part = box('#eval-bar'), text = (id) => document.getElementById(id).textContent;
+            return { bar, part, defenders: box('#defender-side'), attackers: box('#attacker-side'), icon: box('#game-defender .player-buttons'), value: Number(text('outlook-value').replace(/^.*\\)/, '')), number: text('eval-value'), leader: text('eval-leader'), detail: text('eval-detail'), places: ['#eval-value', '#eval-detail', '#eval-leader', '#player-names'].map(box) }; })()`);
+        await sleep(400);  // the bar moves to its place
+        const e = await evalBar();
+        check(e.bar.height > 10 * e.bar.width && e.bar.top > e.defenders.bottom && e.bar.bottom < e.attackers.top && e.bar.top - e.defenders.bottom < 40 && e.attackers.top - e.bar.bottom < 40 &&
+            Math.abs(e.bar.left + e.bar.width / 2 - e.icon.left - e.icon.width / 2) < 2, 'the eval bar is vertical, from the defenders to the attackers, below their icons');
+        check(Math.abs(e.part.height / (e.bar.height - 2) - (1 - e.value) / 2) < 0.01 && Math.abs(e.part.top - e.bar.top) < 2, `the part of the defenders is as long as their chances (${(100 * e.part.height / e.bar.height).toFixed(0)} % at ${e.value})`);
+        check(!(await evaluate('document.getElementById("player-names").textContent')).includes('Eval') && e.leader === (e.number.startsWith('+') ? 'attackers leading' : 'defenders leading'), `next to it are only the number and who leads: ${e.number}, ${e.leader}`);
+        check(/^\d+ positions analyzed$/.test(e.detail) && e.places[1].top >= e.places[0].bottom - 1 && e.places[2].top >= e.places[1].bottom - 1 && e.places[1].right <= e.places[3].right + 1,
+            `between them is how many positions were analyzed (${e.detail})`);
+        const shownFor = async (...args) => { await evaluate(`setEval(${args.map(a => JSON.stringify(a)).join()})`); await sleep(400); const { part, bar, number, leader } = await evalBar(); return [number, leader, (part.height / (bar.height - 2)).toFixed(2)].join('|'); };
+        check(await shownFor(0.5, '9 positions') === '+0.89|attackers leading|0.25' && await shownFor(-0.5, '9 positions') === '-0.89|defenders leading|0.75' && await shownFor(0.0001, '9 positions') === '+0.00|even|0.50' &&
+            await shownFor(null, 'searching…') === '–|searching…|0.50' && await shownFor(-1, '–', 'Game over', 'defenders won') === 'Game over|defenders won|1.00', 'it shows who leads, by how much, and why there is no number');
+        await evaluate('refreshAnalysis()');
+        await waitFor(`${visits} >= 2500`, 'the analysis again');
+
+        // --- The network's outlook: hidden until the pointer is on the number next to the eval bar ---
         const outlookShown = () => evaluate('getComputedStyle(document.getElementById("eval-outlook")).display !== "none"');
         await waitFor('app.outlook && app.outlook.ending', 'the network\'s outlook');
         check(!(await outlookShown()), 'the outlook is hidden at first');
-        const [ex, ey] = await evaluate('(() => { const r = document.getElementById("eval-bar-container").getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()');
+        const [bx, ex, ey] = await evaluate('(() => { const bar = document.getElementById("eval-bar-container").getBoundingClientRect(), r = document.getElementById("eval-value").getBoundingClientRect(); return [bar.left + bar.width / 2, r.left + 10, r.top + r.height / 2]; })()');
+        await mouse('mouseMoved', bx, ey, 0);
+        check(!(await outlookShown()), 'pointing at the bar itself does not show it');
+        await mouse('mouseMoved', ex, ey + 150, 0);
+        check(!(await outlookShown()), 'nor does pointing at the empty space below the number');
         await mouse('mouseMoved', ex, ey, 0);
         const outlook = await evaluate('document.getElementById("eval-outlook").innerText');
-        check(await outlookShown() && /Value \(−1 to \+1\)\s+[+-][01]\.\d{3}/.test(outlook) && /Moves left\s+about \d+/.test(outlook) &&
+        check(await outlookShown() && /Value \(−1 to \+1\)\s+[+-][01]\.\d{3}/.test(outlook) && outlook.includes('The MCTS network expects') && /Moves left\s+about \d+/.test(outlook) &&
             await count('#outlook-endings li') >= 2 && outlook.includes('%'),
-            `pointing at the eval bar shows it: ${outlook.replace(/\s+/g, ' ')}`);
+            `pointing at the number shows it: ${outlook.replace(/\s+/g, ' ')}`);
         check(!outlook.includes('Exit fort') && !outlook.includes('Encirclement'), 'it leaves out the endings Brandubh 2 does not have');
+        const cardGap = await evaluate('document.getElementById("eval-outlook").getBoundingClientRect().left - document.getElementById("board").getBoundingClientRect().right');
+        check(cardGap >= 0, `the card is next to the board, not over it (${cardGap.toFixed(0)} px between them)`);
         await screenshot('outlook.png');
         await mouse('mouseMoved', 5, 5, 0);
         check(!(await outlookShown()), 'it hides again when the pointer leaves');
@@ -520,7 +567,7 @@ async function main() {
         await mouse('mouseMoved', ...await middle('#game-attacker-strength label'), 0);
         await out(slider);
         check(await evaluate(`(() => { const box = (s) => document.querySelector(s).getBoundingClientRect(), board = box('#board-table');
-                return box('#game-defender-strength .slider').bottom < box('#AI-eval').top && Math.abs(box('#game-attacker .player-buttons').bottom - board.bottom) < 2 &&
+                return Math.abs(box('#game-attacker .player-buttons').bottom - board.bottom) < 2 &&
                     box('${slider}').left > board.right && box('${slider}').bottom < innerHeight && document.documentElement.scrollHeight <= innerHeight; })()`),
             'on hover the slider slides out: the head of the attackers ends with the board, their boxes and the slider below it are on the screen');
         await screenshot('players.png');
@@ -650,7 +697,7 @@ async function main() {
             await idle();
             if (await evaluate('app.game.gameOver')) await click('#undo-btn');
             if (!(await evaluate('app.analysis.suggestions.on'))) await click('#game-suggestions-on');
-            await waitFor('/^\\d+ positions?$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation');
+            await waitFor('/^\\d+ positions? analyzed$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation');
             console.log(`     evaluation: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
             check((await minimaxWorkers()) === 'attacker,defender', 'each player has its own worker');
             // Minimax for the eval bar and the suggestions, chosen behind the cogwheels below the board
@@ -660,7 +707,14 @@ async function main() {
             await clickOn('#game-suggestions .cog');
             await clickOn('#game-suggestions-ai label:nth-of-type(1)');
             check(await popupShown('game-suggestions') && !(await popupShown('game-eval')), 'the settings below the board work like those of the menu');
-            await waitFor('/position|win in/.test(document.getElementById("eval-detail").textContent) && app.suggested', 'the evaluation and the suggestions of Minimax');
+            await waitFor('/positions analyzed/.test(document.getElementById("eval-detail").textContent) && app.suggested && !Object.values(minimax).some(search => search.busy)', 'the evaluation and the suggestions of Minimax');
+            // The network's outlook does not need a search of MCTS
+            await waitFor('app.outlook', 'the outlook next to Minimax');
+            check(await evaluate(`(async () => {
+                const { ending, movesLeft } = (await client.evaluate(app.game).promise).result;
+                return app.analysisJobs.length <= 1 && JSON.stringify([ending, movesLeft]) === JSON.stringify([app.outlook.ending, app.outlook.movesLeft]) &&
+                    document.getElementById('outlook-moves').textContent.endsWith('about ' + Math.max(1, Math.round(movesLeft)));
+            })()`), 'next to Minimax, the outlook is still what the network of MCTS says about this position');
             await screenshot(`minimax_settings_${size}.png`);
             await escape();
             console.log(`     with Minimax: ${await evaluate('document.getElementById("eval-value").textContent')} (${await evaluate('document.getElementById("eval-detail").textContent')})`);
@@ -677,7 +731,7 @@ async function main() {
                 const reached = searchCountOf('eval');
                 for (const key of ['eval', 'suggestions']) await click(`#game-${key}-continuous`);
                 await evaluate('window.lists = 0; window.usualShow = showMinimax; showMinimax = (key, result) => { if (key === "suggestions") lists++; usualShow(key, result); }; null');
-                await waitFor(`minimax.eval && document.getElementById('eval-detail').textContent.endsWith('positions') && parseFloat(document.getElementById('eval-detail').textContent) * (document.getElementById('eval-detail').textContent.includes('M') ? 1e6 : 1e3) > 20 * ${await reached}`, 'Minimax to search on', 30000);
+                await waitFor(`minimax.eval && document.getElementById('eval-detail').textContent.endsWith('positions analyzed') && parseFloat(document.getElementById('eval-detail').textContent) * (document.getElementById('eval-detail').textContent.includes('M') ? 1e6 : 1e3) > 3 * ${await reached}`, 'Minimax to search on', 30000);
                 await waitFor('lists >= 4', 'the suggestions to search on', 30000);
                 check(true, `with "Keep analysing", Minimax searches on (${await evaluate('document.getElementById("eval-detail").textContent')})`);
                 await evaluate('showMinimax = usualShow; null');
@@ -715,8 +769,19 @@ async function main() {
                 await evaluate('runMinimax = usualRun; null');
                 await setTemperature('minimax', 0.6);
             }
+            // Another network does not disturb Minimax: it searches once for the eval bar and once for the
+            // suggestions, each time with a short search first
+            if (size === 11) {
+                await evaluate('window.asked = []; window.usualRun = runMinimax; runMinimax = (user, settings) => { asked.push(user + ":" + settings.nodes); return usualRun(user, settings); }; null');
+                for (const id of ['copenhagen_baseline_400', 'copenhagen_line_gpool_3800']) {
+                    await evaluate(`asked.length = 0; document.getElementById('model-select').value = '${id}'; document.getElementById('model-select').dispatchEvent(new Event('change')); null`);
+                    await waitFor(`app.model.id === '${id}' && app.modelState === 'ready' && app.outlook && app.suggested && !Object.values(minimax).some(search => search.busy)`, 'the other network', 60000);
+                    check(await evaluate('[...asked].sort().join()') === 'eval:490000,eval:61250,suggestions:1300000,suggestions:162500', `while ${id} loads, Minimax goes on`);
+                }
+                await evaluate('runMinimax = usualRun; null');
+            }
             for (const key of ['eval', 'suggestions']) await click(`input[name="game-${key}-ai"][value="mcts"]`);
-            await waitFor('/^\\d+ positions$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
+            await waitFor('/^\\d+ positions analyzed$/.test(document.getElementById("eval-detail").textContent)', 'the evaluation of MCTS');
             check(mctsArrows, 'and back to MCTS');
         }
         await click('#game-suggestions-on');
@@ -781,7 +846,8 @@ async function main() {
         networks.delay = 0;
         await choosePlayer('attacker', 'human', 'game');
 
-        // --- The switches of the menu: MCTS for the eval bar and the suggestions, also without a network for the rules ---
+        // --- The switches of the menu: under rules that Minimax cannot play, MCTS does the work, also without a network for them ---
+        await evaluate('for (const key of ANALYSES) app.analysis[key].type = "minimax"');
         for (const [size, rules] of [[7, 'walker_brandubh'], [9, 'sea_battle_9x9'], [11, 'simple_tafl']]) {
             await click('#menu-btn');
             await chooseSize(size);
@@ -789,7 +855,7 @@ async function main() {
             check(!(await hidden('ng-warning')), `the menu warns that MCTS was not trained with ${rules}`);
             if (await switches() === 'true,false') await click('#ng-suggestions-on');
             await click('#ng-start');
-            await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ positions$/.test(document.getElementById("eval-detail").textContent) &&
+            await waitFor(`app.rules.name === "${rules}" && /^[+-]\\d/.test(document.getElementById("eval-value").textContent) && /^\\d+ positions analyzed$/.test(document.getElementById("eval-detail").textContent) &&
                 document.querySelectorAll(".policy-overlay").length > 0`, `the eval bar and the suggestions under ${rules}`, 60000);
             check(await evaluate('app.analysis.eval.on && app.analysis.suggestions.on'), `with both switches on, MCTS evaluates ${rules} and suggests moves`);
         }
@@ -806,6 +872,8 @@ async function main() {
         // The settings of the menu are those of the game, and are remembered; one search serves both, with
         // the simulations of the stronger one
         await click('#ng-suggestions-on');
+        await chooseRules('copenhagen');
+        check(await analysisShown('ng', 'eval') === 'minimax Elo: 3500 Search: 490K positions', 'with rules that Minimax can play, it is back');
         await chooseAnalysis('ng', 'eval', 'mcts', 2500);
         await chooseAnalysis('ng', 'suggestions', 'mcts', 2600);
         await evaluate('client.search = function (game, params, onProgress) { window.asked = params.sims; return SearchClient.prototype.search.call(this, game, params, onProgress); }; null');
@@ -815,8 +883,8 @@ async function main() {
         await waitFor(`${visits} >= 69 && app.suggested`, 'the search for both');
         check(await evaluate('app.analysisJobs.length') === 2 && await evaluate('asked') === 69, 'one search with 69 simulations serves both, next to the call for the outlook');
         await evaluate('delete client.search');
-        check(await evaluate('(() => { const { eval: e, suggestions: s } = JSON.parse(localStorage.getItem(PREFS_KEY)).analysis; return e.on && s.on && e.type === "mcts" && e.eloBySize[11] === 2500 && s.eloBySize[11] === 2600 && e.eloBySize[7] === 1950; })()'),
-            'they are remembered for each board size');
+        check(await evaluate('(() => { const { eval: e, suggestions: s } = JSON.parse(localStorage.getItem(PREFS_KEY)).analysis; return e.on && s.on && e.type === "mcts" && e.elo.mcts[11] === 2500 && s.elo.mcts[11] === 2600 && e.elo.mcts[7] === 1950 && e.elo.minimax[11] === 3500; })()'),
+            'they are remembered for each AI and board size');
         await click('#menu-btn');
         for (const key of ['eval', 'suggestions']) await chooseAnalysis('ng', key, 'mcts', 2800);
         await click('#ng-suggestions-on');
@@ -1098,6 +1166,12 @@ async function main() {
         await touch('touchEnd', []);
         await waitFor('!document.getElementById("AI-eval").classList.contains("show-outlook")', 'the tap elsewhere', 3000);
         check(!(await outlookShown()), 'a tap elsewhere hides it');
+        await evaluate('invalidate(); setEval(0.5, "9 positions")');  // no search moves it now
+        await sleep(400);
+        const across = await evalBar(), share = across.part.width / (across.bar.width - 2);
+        check(across.bar.width > 10 * across.bar.height && Math.abs(share - 0.25) < 0.02 && Math.abs(across.part.left - across.bar.left) < 2 && across.defenders.left < across.attackers.left,
+            `on a phone the eval bar is horizontal (${across.bar.width.toFixed(0)}x${across.bar.height.toFixed(0)}), from the defenders on the left (${(100 * share).toFixed(0)} %) to the attackers on the right`);
+        await evaluate('onPositionChanged()');
         // A tablet: the phone layout when it is held upright, the desktop layout when it is not
         const inside = () => evaluate('["board-table", "player-names"].every(id => { const r = document.getElementById(id).getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight; })');
         for (const [width, height] of [[820, 1180], [1024, 1366], [1000, 1000]]) {

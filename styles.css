@@ -402,6 +402,16 @@ body.inverted {
 
 #eval-text {
     align-self: center;
+    pointer-events: auto;
+}
+
+/* "490K positions analyzed" */
+#eval-detail {
+    min-height: 1.4em;
+    color: #888;
+    font-size: max(10px, 1.3vh);
+    line-height: 1.4;
+    white-space: nowrap;
 }
 
 /* "attackers leading", or why there is no number yet */
@@ -412,25 +422,29 @@ body.inverted {
     line-height: 1.4;
 }
 
-/* The network's outlook: a card that shows while the pointer is on the eval bar (or after a tap) */
+/* The network's outlook: a card that shows while the pointer is on the number and the text below it (or
+   after a tap there). The bar and the space around it ignore the pointer. */
 #AI-eval {
     position: relative;
     cursor: help;
+    pointer-events: none;
 }
 
 #eval-outlook {
     display: none;
     position: absolute;
-    top: calc(50% + 4vh);
+    top: calc(50% + 5vh);
     right: 0;
     z-index: 30;
-    width: 36vh;
-    padding: 1.2vh 1.6vh;
+    box-sizing: border-box;
+    width: max-content;
+    min-width: 100%;  /* as wide as the column of the players, so it does not cover the board */
+    padding: 0.8vh 1.2vh;
     background-color: rgba(16, 20, 28, 0.97);
     border: 1px solid #3a4a62;
     border-radius: 0.5vh;
-    font-size: 1.9vh;
-    line-height: 1.5;
+    font-size: max(10px, 1.3vh);
+    line-height: 1.4;
     color: #ccc;
     text-align: left;
     font-weight: normal;
@@ -455,7 +469,6 @@ body.inverted {
 
 /* The value, "Moves left" and each ending: text on the left, number on the right */
 #outlook-value,
-#outlook-search,
 #outlook-moves,
 #outlook-endings li {
     display: grid;
@@ -463,8 +476,8 @@ body.inverted {
     column-gap: 2vh;
 }
 
-/* The value and the search belong to the eval bar, not to the network's expectations below them */
-#outlook-search {
+/* The value belongs to the eval bar, not to the network's expectations below it */
+#outlook-value {
     padding-bottom: 0.6vh;
     margin-bottom: 0.8vh;
     border-bottom: 1px solid #3a4a62;
@@ -1683,6 +1696,7 @@ button.ruleset-title {
         align-items: center;
         gap: 8px;
         margin: 0;
+        pointer-events: auto;  /* the number alone is too small for a finger */
     }
 
     /* Above the eval bar (which is in the middle of the screen), over the board */
@@ -1692,11 +1706,11 @@ button.ruleset-title {
         bottom: 100%;
         left: 50%;
         transform: translateX(-50%);
-        width: min(300px, calc(100vw - 32px));
-        box-sizing: border-box;
+        width: 240px;
+        min-width: 0;
         margin: 0 0 8px;
-        padding: 10px 14px;
-        font-size: 15px;
+        padding: 8px 12px;
+        font-size: 12px;
         border-radius: 4px;
     }
 
@@ -1704,7 +1718,8 @@ button.ruleset-title {
         column-gap: 16px;
     }
 
-    /* On one line: the number, the bar from the defenders on the left to the attackers on the right, and who leads */
+    /* Side by side: the number, the bar from the defenders on the left to the attackers on the right, and the
+       two small texts */
     #eval-text {
         display: contents;
     }
@@ -1735,11 +1750,18 @@ button.ruleset-title {
         transform: translateX(-50%);
     }
 
-    #eval-leader {
-        min-width: 17ch;
+    #eval-notes {
+        min-width: 23ch;
         font-size: 10px;
         text-align: right;
         white-space: nowrap;
+    }
+
+    #eval-detail,
+    #eval-leader {
+        font-size: inherit;
+        line-height: 1.2;
+        min-height: 1.2em;
     }
 
     /* One row of buttons */

@@ -170,8 +170,12 @@ const RULESET_INFO = {
 };
 // The Elo that the players start with: an average member of aagenielsen.dk
 const PLAYER_ELO = 1500;
-// The Elo that the eval bar and the suggestions start with on each board size: about a second of MCTS
-const ANALYSIS_ELO = { 7: 1950, 9: 2500, 11: 2800 };
+// The Elo that the eval bar and the suggestions start with, for each AI and board size: about a second of
+// work on a desktop computer. For Minimax on 7x7 it is the highest one, which takes 0.1 seconds
+const ANALYSIS_ELO = {
+    minimax: { 7: 2050, 9: 3300, 11: 3500 },
+    mcts: { 7: 1950, 9: 2500, 11: 2800 },
+};
 // Endless analysis stops here: the search tree grows with every simulation
 const MAX_ANALYSIS_SIMS = { 7: 100000, 9: 50000, 11: 25000 };
 const MAX_ANALYSIS_POSITIONS = 2e7;  // for Minimax
@@ -247,11 +251,12 @@ const app = {
         attacker: { type: 'human', elo: PLAYER_ELO },
         defender: { type: 'human', elo: PLAYER_ELO },
     },
-    // The eval bar and the move suggestions, and the AI that works for them. A continuous analysis goes on
-    // after it has reached its Elo, until the position changes
+    // The eval bar and the move suggestions, and the AI that works for them (see analysisType), with an Elo for
+    // each AI and board size. A continuous analysis goes on after it has reached its Elo, until the
+    // position changes
     analysis: {
-        eval: { on: true, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
-        suggestions: { on: false, type: 'mcts', eloBySize: { ...ANALYSIS_ELO }, continuous: false },
+        eval: { on: true, type: 'minimax', elo: structuredClone(ANALYSIS_ELO), continuous: false },
+        suggestions: { on: false, type: 'minimax', elo: structuredClone(ANALYSIS_ELO), continuous: false },
     },
     // How varied the players are, from 0 (always the best move) on (one of the TEMPERATURES)
     invertColors: false,  // black defenders and white attackers
@@ -294,6 +299,9 @@ function weakTemperature(size, elo) {
     const share = (ratings[i - 1] - elo) / (ratings[i - 1] - ratings[i]);
     return WEAK_TEMPERATURES[i - 1] + share * (WEAK_TEMPERATURES[i] - WEAK_TEMPERATURES[i - 1]);
 }
+
+/** The AI that works for an analysis (one of app.analysis) under these rules: MCTS where Minimax cannot play them. */
+const analysisType = (settings, rules) => (rules.name === MINIMAX_RULESETS[rules.board_size] ? settings.type : 'mcts');
 
 /** A number of positions or moves in words, such as "16K positions". The page also calls the simulations of MCTS positions. */
 const countText = (n, unit) => `${n.toLocaleString('en', { notation: 'compact' })} ${unit}${n === 1 ? '' : 's'}`;
@@ -473,7 +481,11 @@ function selectModel(model) {
         console.log(`[Models] ${model.id}: inputs ${result.inputNames}, outputs ${result.outputNames}, ` +
             `${result.msPerCall.toFixed(2)} ms per network call`);
         updateInfo();
-        onPositionChanged();
+        // If only Minimax is at work, it goes on, and the network only adds its outlook
+        const { eval: evalBar, suggestions } = app.analysis;
+        const mctsHasWork = aiSearchesNow() || [evalBar, suggestions].some(a => a.on && analysisType(a, app.rules) === 'mcts');
+        if (mctsHasWork) onPositionChanged();
+        else if (evalBar.on && !app.paused && !app.animating && !app.game.gameOver) startOutlook();
     }).catch((error) => {
         if (app.model !== model) return;
         app.modelState = 'error';
@@ -941,9 +953,12 @@ function removeFloatingPieces() {
  */
 function startAnalysis() {
     const token = app.token;
-    const evalType = app.analysis.eval.on && app.analysis.eval.type;
-    const usersOf = (type) => ANALYSES.filter(key => app.analysis[key].on && app.analysis[key].type === type);
-    const countOf = (key) => searchCount(app.analysis[key].type, app.size, app.analysis[key].eloBySize[app.size], key === 'suggestions');
+    const evalType = app.analysis.eval.on && analysisType(app.analysis.eval, app.rules);
+    const usersOf = (type) => ANALYSES.filter(key => app.analysis[key].on && analysisType(app.analysis[key], app.rules) === type);
+    const countOf = (key) => {
+        const type = analysisType(app.analysis[key], app.rules);
+        return searchCount(type, app.size, app.analysis[key].elo[type][app.size], key === 'suggestions');
+    };
     if (evalType && app.modelState === 'ready' && !app.outlook) startOutlook();
 
     if (evalType === 'minimax') setEval(null, minimax.eval && minimax.eval.ready ? 'searching…' : 'loading Minimax…');
@@ -981,6 +996,8 @@ function startAnalysis() {
 async function analyseWithMinimax(key, positions) {
     const bestMoves = key === 'suggestions' ? MAX_ARROWS : 1;
     try {
+        // First a short search, so that there is something to see on a slow computer or between fast machines
+        showMinimax(key, await runMinimax(key, { nodes: Math.ceil(positions / 8), bestMoves }));
         while (true) {
             showMinimax(key, await runMinimax(key, { nodes: positions, bestMoves }));
             if (!app.analysis[key].continuous || positions >= MAX_ANALYSIS_POSITIONS) return;
@@ -1020,10 +1037,10 @@ function refreshAnalysis() {
 /** Show what an MCTS search found, on the eval bar and in the suggestions if they use MCTS. */
 function showSearchStats(stats, suffix = '') {
     const { eval: evalBar, suggestions } = app.analysis;
-    if (evalBar.on && evalBar.type === 'mcts') {
-        setEval(toAttackerView(stats.value), `${stats.visits} ${stats.visits === 1 ? 'position' : 'positions'}${suffix}`);
+    if (evalBar.on && analysisType(evalBar, app.rules) === 'mcts') {
+        setEval(toAttackerView(stats.value), `${stats.visits} position${stats.visits === 1 ? '' : 's'} analyzed${suffix}`);
     }
-    if (suggestions.on && suggestions.type === 'mcts') {
+    if (suggestions.on && analysisType(suggestions, app.rules) === 'mcts') {
         // With 1 simulation no child has been visited yet; show the network priors, as chooseMove does
         const hasVisits = stats.children.some(c => c.visits > 0);
         app.suggested = stats.children.map(c => ({ move: c.move, weight: hasVisits ? c.visits : c.prior, q: c.q }));
@@ -1033,7 +1050,7 @@ function showSearchStats(stats, suffix = '') {
 
 /** Show what Minimax found, if this one of ANALYSES still uses it. */
 function showMinimax(key, result) {
-    if (!app.analysis[key].on || app.analysis[key].type !== 'minimax') return;
+    if (!app.analysis[key].on || analysisType(app.analysis[key], app.rules) !== 'minimax') return;
     // From the engine's chance to win, 1 / (1 + exp(-score / 400)), to a value from -1 to 1
     const valueOf = (score) => 2 / (1 + Math.exp(-score / 400)) - 1;
     if (key === 'eval') {
@@ -1041,7 +1058,7 @@ function showMinimax(key, result) {
         const movesToWin = 30000 - Math.abs(result.score);
         const value = toAttackerView(valueOf(result.score));
         const winner = value > 0 ? 'attackers' : 'defenders';
-        setEval(value, countText(result.nodes, 'position'), null, movesToWin < 1000 ? `${winner} win in ${countText(movesToWin, 'move')}` : null);
+        setEval(value, `${countText(result.nodes, 'position')} analyzed`, null, movesToWin < 1000 ? `${winner} win in ${countText(movesToWin, 'move')}` : null);
         return;
     }
     // The first move is the best one. The score of another one can still be higher, from a less deep search
@@ -1060,7 +1077,7 @@ function resetEval() {
     showOutlook();
 }
 
-// The network's outlook, shown when the pointer is on the eval bar (or after a tap on it): the
+// The network's outlook, shown when the pointer is on the evaluation's number (or after a tap on it): the
 // endings the network expects, most likely first, and the moves (plies) it expects the game to last
 const ENDING_TEXT = {
     king_escaped: 'King escapes',
@@ -1118,9 +1135,9 @@ function chessScore(value) {
 /**
  * Show an evaluation from the attackers' side (+1 attackers win), or null for none. Without a value
  * the bar stays where the last one put it, dimmed, so a new search moves it on from there.
- * The number shown is a chess-like score made from the value, and below it is who leads. `text` and
- * `leader` replace them (for a proven win and a finished game). `detail` is the number of positions for the
- * card, or why there is no value yet, which then shows below the bar's number.
+ * The number shown is a chess-like score made from the value. Below it are `detail` (how many positions
+ * were analyzed) and who leads, or without a value only `detail` (why there is none yet). `text` and
+ * `leader` replace the number and who leads (for a proven win and a finished game).
  */
 function setEval(value, detail, text = null, leader = null) {
     updateEvalVisibility();
@@ -1140,7 +1157,7 @@ function setEval(value, detail, text = null, leader = null) {
     }
     // The value itself (-1 to +1) is in the outlook card
     $('outlook-value').children[1].textContent = missing ? '–' : `${value >= 0 ? '+' : ''}${value.toFixed(3)}`;
-    $('eval-detail').textContent = detail;
+    $('eval-detail').textContent = missing ? '' : detail;
 }
 
 /** Put the eval bar back in the middle: for a new game, or another kind of evaluation. */
@@ -1329,7 +1346,7 @@ function showGameOver() {
     $('winMessage').innerHTML = `${winner ? `${winner} win!` : 'Draw!'}<small>${reason} Click to see the board.</small>`;
     $('overlay').classList.remove('hidden');
     const result = g.winner === null ? 0 : g.winner === ATTACKER_PLAYER ? 1 : -1;
-    setEval(result, '–', 'Game over', ['defenders won', 'draw', 'attackers won'][result + 1]);
+    setEval(result, '', 'Game over', ['defenders won', 'draw', 'attackers won'][result + 1]);
     showOutlook();
 }
 
@@ -1474,15 +1491,18 @@ function readPlayer(prefix, player) {
 function showAnalysis(prefix, settings, rules) {
     $(`${prefix}-on`).checked = settings.on;
     $(`${prefix}-continuous`).checked = settings.continuous;
-    showPlayer(prefix, { type: settings.type, elo: settings.eloBySize[rules.board_size] }, rules);
+    const type = analysisType(settings, rules);
+    showPlayer(prefix, { type, elo: settings.elo[type][rules.board_size] }, rules);
 }
 
 /** Copy the switches, the buttons and the slider of an analysis to its settings. */
 function readAnalysis(prefix, settings, rules) {
     settings.on = $(`${prefix}-on`).checked;
     settings.continuous = $(`${prefix}-continuous`).checked;
-    settings.type = chosenPlayer(prefix);
-    settings.eloBySize[rules.board_size] = Number($(`${prefix}-elo`).value);
+    const type = chosenPlayer(prefix);
+    settings.elo[type][rules.board_size] = Number($(`${prefix}-elo`).value);
+    // Where Minimax cannot play, there is no choice: the one made for other rules stays
+    if (rules.name === MINIMAX_RULESETS[rules.board_size]) settings.type = type;
 }
 
 /** Show the temperatures and the search settings of MCTS in the engine settings. */
@@ -1695,9 +1715,13 @@ function applyPrefs(prefs) {
         if (!saved) continue;
         app.analysis[key].on = Boolean(saved.on);
         app.analysis[key].continuous = Boolean(saved.continuous);
+        // Preferences without an Elo for each AI come from a time when MCTS was the default
+        if (!saved.elo) continue;
         if (['mcts', 'minimax'].includes(saved.type)) app.analysis[key].type = saved.type;
-        for (const size of Object.keys(ANALYSIS_ELO)) {
-            if (saved.eloBySize && Number.isFinite(saved.eloBySize[size])) app.analysis[key].eloBySize[size] = saved.eloBySize[size];
+        for (const [type, elos] of Object.entries(app.analysis[key].elo)) {
+            for (const size of Object.keys(elos)) {
+                if (saved.elo[type] && Number.isFinite(saved.elo[type][size])) elos[size] = saved.elo[type][size];
+            }
         }
     }
     app.invertColors = Boolean(prefs.invertColors);
@@ -1755,11 +1779,14 @@ function bindEvents() {
     }
 
     for (const key of ANALYSES) {
-        $(`ng-${key}`).addEventListener('input', () => {
-            updatePlayerChoice(`ng-${key}`, newGameForm.rules);
+        // Choosing the other AI brings back the Elo last set for that one
+        const updateAnalysis = (event, prefix, settings, rules) => updatePlayerChoice(prefix, rules,
+            event.target.type === 'radio' ? settings.elo[chosenPlayer(prefix)][rules.board_size] : undefined);
+        $(`ng-${key}`).addEventListener('input', (event) => {
+            updateAnalysis(event, `ng-${key}`, newGameForm.analysis[key], newGameForm.rules);
             readAnalysis(`ng-${key}`, newGameForm.analysis[key], newGameForm.rules);
         });
-        $(`game-${key}`).addEventListener('input', () => updatePlayerChoice(`game-${key}`, app.rules));
+        $(`game-${key}`).addEventListener('input', (event) => updateAnalysis(event, `game-${key}`, app.analysis[key], app.rules));
         $(`game-${key}`).addEventListener('change', () => {
             readAnalysis(`game-${key}`, app.analysis[key], app.rules);
             savePrefs();
@@ -1823,6 +1850,7 @@ function bindEvents() {
         if (model && model !== app.model) {
             selectModel(model);
             savePrefs();
+            onPositionChanged();
         }
     });
     for (const type of Object.keys(app.temperature)) {

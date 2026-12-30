@@ -38,13 +38,15 @@
                 </div>
                 <div id="eval-text">
                     <div id="eval-value">–</div>
-                    <div id="eval-leader"></div>
+                    <div id="eval-notes">
+                        <div id="eval-detail"></div>
+                        <div id="eval-leader"></div>
+                    </div>
                 </div>
                 <!-- More about the evaluation, and the network's outlook: on hover, or after a tap on a touch screen -->
                 <div id="eval-outlook" role="tooltip">
                     <div id="outlook-value"><span>Value (−1 to +1)</span><span>–</span></div>
-                    <div id="outlook-search"><span>Search</span><span id="eval-detail"></span></div>
-                    <div class="outlook-title">The network expects</div>
+                    <div class="outlook-title">The MCTS network expects</div>
                     <div id="outlook-moves"></div>
                     <ol id="outlook-endings"></ol>
                 </div>
@@ -93,10 +95,11 @@
                     The cogwheels of both have a choice between Minimax and MCTS, and their strength.
                 </p>
                 <p>
-                    Point at the eval bar (tap it on a phone) to see the value behind the evaluation, how many
-                    positions were searched, and what the network expects from the current position: how many more moves the game will last (the moves of
-                    both sides counted), and how likely each way of ending it is.
-                    These expectations are the network's own guesses, without a search.
+                    Point at the number next to the eval bar (tap the bar on a phone) to see the value
+                    behind the evaluation, and what the network of MCTS expects from the current position: how
+                    many more moves the game will last (the moves of both sides counted), and how likely each
+                    way of ending it is. These expectations are the network's own guesses, without a search.
+                    They are the same when Minimax makes the evaluation, so the two can disagree.
                 </p>
             </div>
         </div>
